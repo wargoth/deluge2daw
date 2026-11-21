@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song
+	firmwareVersion="c1.3.0"
+	earliestCompatibleFirmware="4.1.0-alpha"
+	timePerTimerTick="229"
+	timerTickFraction="-1342177280"
+	rootNote="0"
+	inputTickMagnitude="2"
+	swingAmount="0"
+	swingInterval="7"
+	sessionLayout="1">
+	<songParams
+		reverbAmount="0x80000000"
+		volume="0x00000000"
+		pan="0x00000000"
+		tempo="0x00002EE0" />
+	<instruments>
+		<sound
+			presetName="MPE_LEAD"
+			presetFolder="SYNTHS"
+			polyphonic="poly"
+			mode="subtractive"
+			colour="35"
+			isMutedInArrangement="0"
+			clipInstances="0x000000000000018000000000000001800000018000000001">
+			<osc1 type="saw" transpose="0" cents="0" />
+		</sound>
+	</instruments>
+	<sections>
+		<section id="0" numRepeats="4" />
+		<section id="1" numRepeats="4" />
+	</sections>
+	<sessionClips>
+		<!-- Clip 1 (active clip): static soundParams volume=0x4CCCCCA8, lpfFrequency=0x60000000, plus clip & row MPE expressionData -->
+		<instrumentClip
+			instrumentPresetName="MPE_LEAD"
+			instrumentPresetFolder="SYNTHS"
+			isPlaying="1"
+			length="384"
+			section="0"
+			bendRange="2"
+			bendRangeMPE="48">
+			<arpeggiator mode="off" syncLevel="7" numOctaves="1" />
+			<soundParams
+				volume="0x4CCCCCA8"
+				pan="0x00000000"
+				lpfFrequency="0x60000000"
+				lpfResonance="0x80000000" />
+			<expressionData
+				pitchBend="0x0000000000000000800000004000000080000060"
+				yExpression="0x0000000000000000800000007FFFFFFF80000060"
+				pressure="0x0000000000000000800000004000000080000060" />
+			<noteRows>
+				<noteRow
+					y="60"
+					muted="0"
+					noteDataWithSplitProb="0x0000000000000100644014000000">
+					<expressionData
+						pitchBend="0x0000000000000000800000002000000080000080"
+						yExpression="0x0000000000000000800000005000000080000080"
+						pressure="0x0000000000000000800000006000000080000080" />
+				</noteRow>
+			</noteRows>
+		</instrumentClip>
+		<!-- Clip 2 (second clip of same synth): different static soundParams and arpeggiator mode -->
+		<instrumentClip
+			instrumentPresetName="MPE_LEAD"
+			instrumentPresetFolder="SYNTHS"
+			isPlaying="0"
+			length="384"
+			section="1">
+			<arpeggiator mode="arp" syncLevel="7" numOctaves="2" />
+			<soundParams
+				volume="0x20000000"
+				pan="0x20000000"
+				lpfFrequency="0x10000000"
+				lpfResonance="0x00000000" />
+			<noteRows>
+				<noteRow
+					y="67"
+					muted="0"
+					noteDataWithSplitProb="0x0000000000000060644014000000" />
+			</noteRows>
+		</instrumentClip>
+	</sessionClips>
+</song>

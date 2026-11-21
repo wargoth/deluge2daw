@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deluge2daw"
+version = "0.1.0"
+description = "Convert Synthstrom Deluge songs (SONG.XML) to DAWproject (.dawproject) and Ableton Live (.als)"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "xmlschema>=2.0",
+    "pytest>=7.0",
+]
+
+[project.scripts]
+deluge2daw = "deluge2daw.cli:main"
+deluge2ableton = "deluge2daw.cli:main_ableton"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"deluge2daw.schema" = ["*.xsd", "LICENSE", "SOURCE.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+extraPaths = ["src"]
+

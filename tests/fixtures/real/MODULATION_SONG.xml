@@ -1,0 +1,388 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song affectEntire="0" earliestCompatibleFirmware="4.1.0-alpha" firmwareVersion="c1.3.0" inputTickMagnitude="2" previewNumPads="144" swing="0x40000000" swingAmount="0" swingInterval="7" tempo="120.0" key="0" scale="Major" timePerTimerTick="229" timerTickFraction="-1342177280" xScroll="0" xZoom="24" yScrollSongView="0" yScrollArrangementView="0" xScrollArrangementView="0" xZoomArrangementView="24" yScroll="0" yScrollKeyboard="0" arrangementAutoScrollOn="1" rootNote="0" sessionLayout="0" songGridScrollX="0" songGridScrollY="0" keyboardLayout="0" keyboardRowInterval="0" inKeyMode="0" inKeyRowInterval="0" inKeyScrollOffset="0" drumsScrollOffset="0" drumsZoomLevel="0" drumsEdgeSize="0" anyOfMelodicKitPercussion="0" numClips="0">
+	<instruments>
+		<sound presetName="Wobble Bass" presetFolder="SYNTHS" clipInstances="0x000000000000090080000000">
+			<osc1 type="saw" transpose="0" cents="0" retrigPhase="-1" />
+			<osc2 type="none" transpose="0" cents="0" retrigPhase="-1" />
+			<polyphonic>1</polyphonic>
+			<clippingAmount>0</clippingAmount>
+			<voicePriority>1</voicePriority>
+			<lfo1>
+				<type>sine</type>
+				<rate>0x268826C0</rate>
+				<depth>0x4CCCCD00</depth>
+			</lfo1>
+			<lfo2>
+				<type>sine</type>
+				<rate>0x00000000</rate>
+				<depth>0x7FFFFFFF</depth>
+			</lfo2>
+			<lfo3>
+				<type>sine</type>
+				<rate>0x00000000</rate>
+				<depth>0x7FFFFFFF</depth>
+			</lfo3>
+			<lfo4>
+				<type>sine</type>
+				<rate>0x00000000</rate>
+				<depth>0x7FFFFFFF</depth>
+			</lfo4>
+			<customLfoWave>-1073741824,-1056964608,-1040187392,-1023410176,-1006632960,-989855744,-973078528,-956301312,-939524096,-922746880,-905969664,-889192448,-872415232,-855638016,-838860800,-822083584,-805306368,-788529152,-771751936,-754974720,-738197504,-721420288,-704643072,-687865856,-671088640,-654311424,-637534208,-620756992,-603979776,-587202560,-570425344,-553648128,-536870912,-520093696,-503316480,-486539264,-469762048,-452984832,-436207616,-419430400,-402653184,-385875968,-369098752,-352321536,-335544320,-318767104,-301989888,-285212672,-268435456,-251658240,-234881024,-218103808,-201326592,-184549376,-167772160,-150994944,-134217728,-117440512,-100663296,-83886080,-67108864,-50331648,-33554432,-16777216,0,16777216,33554432,50331648,67108864,83886080,100663296,117440512,134217728,150994944,167772160,184549376,201326592,218103808,234881024,251658240,268435456,285212672,301989888,318767104,335544320,352321536,369098752,385875968,402653184,419430400,436207616,452984832,469762048,486539264,503316480,520093696,536870912,553648128,570425344,587202560,603979776,620756992,637534208,654311424,671088640,687865856,704643072,721420288,738197504,754974720,771751936,788529152,805306368,822083584,838860800,855638016,872415232,889192448,905969664,922746880,939524096,956301312,973078528,989855744,1006632960,1023410176,1040187392,1056964608,1073741824,1056964608,1040187392,1023410176,1006632960,989855744,973078528,956301312,939524096,922746880,905969664,889192448,872415232,855638016,838860800,822083584,805306368,788529152,771751936,754974720,738197504,721420288,704643072,687865856,671088640,654311424,637534208,620756992,603979776,587202560,570425344,553648128,536870912,520093696,503316480,486539264,469762048,452984832,436207616,419430400,402653184,385875968,369098752,352321536,335544320,318767104,301989888,285212672,268435456,251658240,234881024,218103808,201326592,184549376,167772160,150994944,134217728,117440512,100663296,83886080,67108864,50331648,33554432,16777216,0,-16777216,-33554432,-50331648,-67108864,-83886080,-100663296,-117440512,-134217728,-150994944,-167772160,-184549376,-201326592,-218103808,-234881024,-251658240,-268435456,-285212672,-301989888,-318767104,-335544320,-352321536,-369098752,-385875968,-402653184,-419430400,-436207616,-452984832,-469762048,-486539264,-503316480,-520093696,-536870912,-553648128,-570425344,-587202560,-603979776,-620756992,-637534208,-654311424,-671088640,-687865856,-704643072,-721420288,-738197504,-754974720,-771751936,-788529152,-805306368,-822083584,-838860800,-855638016,-872415232,-889192448,-905969664,-922746880,-939524096,-956301312,-973078528,-989855744,-1006632960,-1023410176,-1040187392,-1056964608</customLfoWave>
+			<mode>subtractive</mode>
+			<transpose>0</transpose>
+			<modulator1 transpose="0" cents="0" retrigPhase="-1" />
+			<modulator2 transpose="0" cents="0" retrigPhase="-1" toModulator1="0" />
+			<unison>
+				<num>1</num>
+				<detune>0x00000000</detune>
+				<spread>0x00000000</spread>
+			</unison>
+			<arpeggiator mode="up" active="0" sequenceLength="8" arpMode="off" notePattern="00000000000000000000000000000000" chordType="0" numOctaves="2" kitArp="0" randomizerLock="0" lastLockedNoteProb="0" lockedNoteProbArray="00000000000000000000000000000000" lastLockedBassProb="0" lockedBassProbArray="00000000000000000000000000000000" lastLockedSwapProb="0" lockedSwapProbArray="00000000000000000000000000000000" lastLockedGlideProb="0" lockedGlideProbArray="00000000000000000000000000000000" lastLockedReverseProb="0" lockedReverseProbArray="00000000000000000000000000000000" lastLockedChordProb="0" lockedChordProbArray="00000000000000000000000000000000" lastLockedRatchetProb="0" lockedRatchetProbArray="00000000000000000000000000000000" lastLockedVelocitySpread="0" lockedVelocitySpreadArray="00000000000000000000000000000000" lastLockedGateSpread="0" lockedGateSpreadArray="00000000000000000000000000000000" lastLockedOctaveSpread="0" lockedOctaveSpreadArray="00000000000000000000000000000000">
+				<rate>0x7FFFFFFF</rate>
+				<octaves>1</octaves>
+				<gate>0x40000000</gate>
+				<syncLevel>0</syncLevel>
+				<noteMode>up</noteMode>
+				<octaveMode>up</octaveMode>
+				<stepRepeat>1</stepRepeat>
+				<rhythmIndex>0</rhythmIndex>
+				<seqLength>8</seqLength>
+				<octaveSpread>0x00000000</octaveSpread>
+				<gateSpread>0x00000000</gateSpread>
+				<velSpread>0x00000000</velSpread>
+				<ratchetAmount>0</ratchetAmount>
+				<noteProbability>0.0</noteProbability>
+				<chordPolyphony>0</chordPolyphony>
+				<chordProbability>0.0</chordProbability>
+			</arpeggiator>
+			<lpfMode>24dB</lpfMode>
+			<hpfMode>HPLadder</hpfMode>
+			<modFXType>none</modFXType>
+			<defaultParams>
+				<arpeggiatorGate>0x00000000</arpeggiatorGate>
+				<portamento>0x80000000</portamento>
+				<compressorShape>0x6B851F00</compressorShape>
+				<oscAVolume>0x59999A00</oscAVolume>
+				<oscAPulseWidth>0x80000000</oscAPulseWidth>
+				<oscBVolume>0xA6666600</oscBVolume>
+				<oscBPulseWidth>0x80000000</oscBPulseWidth>
+				<noiseVolume>0x80000000</noiseVolume>
+				<volume>0x33333300</volume>
+				<pan>0x00000000</pan>
+				<lpfFrequency>0xF74A7730</lpfFrequency>
+				<lpfResonance>0x00000000</lpfResonance>
+				<hpfFrequency>0x80000000</hpfFrequency>
+				<hpfResonance>0x80000000</hpfResonance>
+				<hpfMorph>0x80000000</hpfMorph>
+				<modulator1Amount>0x80000000</modulator1Amount>
+				<modulator1Feedback>0x80000000</modulator1Feedback>
+				<modulator2Amount>0x80000000</modulator2Amount>
+				<modulator2Feedback>0x80000000</modulator2Feedback>
+				<carrier1Feedback>0x80000000</carrier1Feedback>
+				<carrier2Feedback>0x80000000</carrier2Feedback>
+				<modFXRate>0x80000000</modFXRate>
+				<modFXDepth>0x80000000</modFXDepth>
+				<modFXOffset>0x80000000</modFXOffset>
+				<modFXFeedback>0x80000000</modFXFeedback>
+				<delayRate>0x80000000</delayRate>
+				<delayFeedback>0x80000000</delayFeedback>
+				<reverbAmount>0x80000000</reverbAmount>
+				<arpeggiatorRate>0x80000000</arpeggiatorRate>
+				<stutterRate>0x80000000</stutterRate>
+				<sampleRateReduction>0x80000000</sampleRateReduction>
+				<bitCrush>0x80000000</bitCrush>
+				<waveIndex>0x80000000</waveIndex>
+				<equalizer>
+					<bass>0x00000000</bass>
+					<treble>0x00000000</treble>
+					<bassFrequency>0x00000000</bassFrequency>
+					<trebleFrequency>0x00000000</trebleFrequency>
+				</equalizer>
+				<envelope1>
+					<attack>0x80000000</attack>
+					<decay>0x14C8E540</decay>
+					<sustain>0x00000000</sustain>
+					<release>0x03926CE8</release>
+				</envelope1>
+				<envelope2>
+					<attack>0xB92DFA00</attack>
+					<decay>0xF25BF480</decay>
+					<sustain>0x33333300</sustain>
+					<release>0x03926CE8</release>
+				</envelope2>
+				<envelope3>
+					<attack>0xB92DFA00</attack>
+					<decay>0xF25BF480</decay>
+					<sustain>0x33333300</sustain>
+					<release>0x03926CE8</release>
+				</envelope3>
+				<envelope4>
+					<attack>0xB92DFA00</attack>
+					<decay>0xF25BF480</decay>
+					<sustain>0x33333300</sustain>
+					<release>0x03926CE8</release>
+				</envelope4>
+				<lfo1Rate>0x051EB850</lfo1Rate>
+				<lfo2Rate>0x0147AE14</lfo2Rate>
+				<patchCables>
+					<patchCable>
+						<source>lfo1</source>
+						<destination>lpfFrequency</destination>
+						<amount>0x4CCCCD00</amount>
+						<polarity>unipolar</polarity>
+					</patchCable>
+				</patchCables>
+				<modFXOffset>0x00000000</modFXOffset>
+				<modFXFeedback>0x00000000</modFXFeedback>
+			</defaultParams>
+			<midiKnobs></midiKnobs>
+		</sound>
+		<sound presetName="Laser Lead" presetFolder="SYNTHS" clipInstances="0x000000000000090080000001">
+			<osc1 type="square" transpose="0" cents="0" retrigPhase="-1" />
+			<osc2 type="none" transpose="0" cents="0" retrigPhase="-1" />
+			<polyphonic>1</polyphonic>
+			<clippingAmount>0</clippingAmount>
+			<voicePriority>1</voicePriority>
+			<lfo1>
+				<type>sine</type>
+				<rate>0x00000000</rate>
+				<depth>0x7FFFFFFF</depth>
+			</lfo1>
+			<lfo2>
+				<type>sine</type>
+				<rate>0x00000000</rate>
+				<depth>0x66666600</depth>
+			</lfo2>
+			<lfo3>
+				<type>sine</type>
+				<rate>0x00000000</rate>
+				<depth>0x7FFFFFFF</depth>
+			</lfo3>
+			<lfo4>
+				<type>sine</type>
+				<rate>0x00000000</rate>
+				<depth>0x7FFFFFFF</depth>
+			</lfo4>
+			<customLfoWave>-1073741824,-1056964608,-1040187392,-1023410176,-1006632960,-989855744,-973078528,-956301312,-939524096,-922746880,-905969664,-889192448,-872415232,-855638016,-838860800,-822083584,-805306368,-788529152,-771751936,-754974720,-738197504,-721420288,-704643072,-687865856,-671088640,-654311424,-637534208,-620756992,-603979776,-587202560,-570425344,-553648128,-536870912,-520093696,-503316480,-486539264,-469762048,-452984832,-436207616,-419430400,-402653184,-385875968,-369098752,-352321536,-335544320,-318767104,-301989888,-285212672,-268435456,-251658240,-234881024,-218103808,-201326592,-184549376,-167772160,-150994944,-134217728,-117440512,-100663296,-83886080,-67108864,-50331648,-33554432,-16777216,0,16777216,33554432,50331648,67108864,83886080,100663296,117440512,134217728,150994944,167772160,184549376,201326592,218103808,234881024,251658240,268435456,285212672,301989888,318767104,335544320,352321536,369098752,385875968,402653184,419430400,436207616,452984832,469762048,486539264,503316480,520093696,536870912,553648128,570425344,587202560,603979776,620756992,637534208,654311424,671088640,687865856,704643072,721420288,738197504,754974720,771751936,788529152,805306368,822083584,838860800,855638016,872415232,889192448,905969664,922746880,939524096,956301312,973078528,989855744,1006632960,1023410176,1040187392,1056964608,1073741824,1056964608,1040187392,1023410176,1006632960,989855744,973078528,956301312,939524096,922746880,905969664,889192448,872415232,855638016,838860800,822083584,805306368,788529152,771751936,754974720,738197504,721420288,704643072,687865856,671088640,654311424,637534208,620756992,603979776,587202560,570425344,553648128,536870912,520093696,503316480,486539264,469762048,452984832,436207616,419430400,402653184,385875968,369098752,352321536,335544320,318767104,301989888,285212672,268435456,251658240,234881024,218103808,201326592,184549376,167772160,150994944,134217728,117440512,100663296,83886080,67108864,50331648,33554432,16777216,0,-16777216,-33554432,-50331648,-67108864,-83886080,-100663296,-117440512,-134217728,-150994944,-167772160,-184549376,-201326592,-218103808,-234881024,-251658240,-268435456,-285212672,-301989888,-318767104,-335544320,-352321536,-369098752,-385875968,-402653184,-419430400,-436207616,-452984832,-469762048,-486539264,-503316480,-520093696,-536870912,-553648128,-570425344,-587202560,-603979776,-620756992,-637534208,-654311424,-671088640,-687865856,-704643072,-721420288,-738197504,-754974720,-771751936,-788529152,-805306368,-822083584,-838860800,-855638016,-872415232,-889192448,-905969664,-922746880,-939524096,-956301312,-973078528,-989855744,-1006632960,-1023410176,-1040187392,-1056964608</customLfoWave>
+			<mode>subtractive</mode>
+			<transpose>0</transpose>
+			<modulator1 transpose="0" cents="0" retrigPhase="-1" />
+			<modulator2 transpose="0" cents="0" retrigPhase="-1" toModulator1="0" />
+			<unison>
+				<num>1</num>
+				<detune>0x00000000</detune>
+				<spread>0x00000000</spread>
+			</unison>
+			<arpeggiator mode="up" active="0" sequenceLength="8" arpMode="off" notePattern="00000000000000000000000000000000" chordType="0" numOctaves="2" kitArp="0" randomizerLock="0" lastLockedNoteProb="0" lockedNoteProbArray="00000000000000000000000000000000" lastLockedBassProb="0" lockedBassProbArray="00000000000000000000000000000000" lastLockedSwapProb="0" lockedSwapProbArray="00000000000000000000000000000000" lastLockedGlideProb="0" lockedGlideProbArray="00000000000000000000000000000000" lastLockedReverseProb="0" lockedReverseProbArray="00000000000000000000000000000000" lastLockedChordProb="0" lockedChordProbArray="00000000000000000000000000000000" lastLockedRatchetProb="0" lockedRatchetProbArray="00000000000000000000000000000000" lastLockedVelocitySpread="0" lockedVelocitySpreadArray="00000000000000000000000000000000" lastLockedGateSpread="0" lockedGateSpreadArray="00000000000000000000000000000000" lastLockedOctaveSpread="0" lockedOctaveSpreadArray="00000000000000000000000000000000">
+				<rate>0x7FFFFFFF</rate>
+				<octaves>1</octaves>
+				<gate>0x40000000</gate>
+				<syncLevel>0</syncLevel>
+				<noteMode>up</noteMode>
+				<octaveMode>up</octaveMode>
+				<stepRepeat>1</stepRepeat>
+				<rhythmIndex>0</rhythmIndex>
+				<seqLength>8</seqLength>
+				<octaveSpread>0x00000000</octaveSpread>
+				<gateSpread>0x00000000</gateSpread>
+				<velSpread>0x00000000</velSpread>
+				<ratchetAmount>0</ratchetAmount>
+				<noteProbability>0.0</noteProbability>
+				<chordPolyphony>0</chordPolyphony>
+				<chordProbability>0.0</chordProbability>
+			</arpeggiator>
+			<delay>
+				<pingPong>1</pingPong>
+				<analog>1</analog>
+				<syncLevel>7</syncLevel>
+			</delay>
+			<lpfMode>24dB</lpfMode>
+			<hpfMode>HPLadder</hpfMode>
+			<modFXType>none</modFXType>
+			<defaultParams>
+				<arpeggiatorGate>0x00000000</arpeggiatorGate>
+				<portamento>0x80000000</portamento>
+				<compressorShape>0x6B851F00</compressorShape>
+				<oscAVolume>0x19999A00</oscAVolume>
+				<oscAPulseWidth>0x80000000</oscAPulseWidth>
+				<oscBVolume>0xE6666600</oscBVolume>
+				<oscBPulseWidth>0x80000000</oscBPulseWidth>
+				<noiseVolume>0x80000000</noiseVolume>
+				<volume>0x0CCCCD00</volume>
+				<pan>0x00000000</pan>
+				<lpfFrequency>0x32EFB2C0</lpfFrequency>
+				<lpfResonance>0xB3333300</lpfResonance>
+				<hpfFrequency>0x80000000</hpfFrequency>
+				<hpfResonance>0x80000000</hpfResonance>
+				<hpfMorph>0x80000000</hpfMorph>
+				<modulator1Amount>0x80000000</modulator1Amount>
+				<modulator1Feedback>0x80000000</modulator1Feedback>
+				<modulator2Amount>0x80000000</modulator2Amount>
+				<modulator2Feedback>0x80000000</modulator2Feedback>
+				<carrier1Feedback>0x80000000</carrier1Feedback>
+				<carrier2Feedback>0x80000000</carrier2Feedback>
+				<modFXRate>0x80000000</modFXRate>
+				<modFXDepth>0x80000000</modFXDepth>
+				<modFXOffset>0x80000000</modFXOffset>
+				<modFXFeedback>0x80000000</modFXFeedback>
+				<delayRate>0xD9999980</delayRate>
+				<delayFeedback>0x80000000</delayFeedback>
+				<reverbAmount>0xE6666680</reverbAmount>
+				<arpeggiatorRate>0x80000000</arpeggiatorRate>
+				<stutterRate>0x80000000</stutterRate>
+				<sampleRateReduction>0x80000000</sampleRateReduction>
+				<bitCrush>0x80000000</bitCrush>
+				<waveIndex>0x80000000</waveIndex>
+				<equalizer>
+					<bass>0x00000000</bass>
+					<treble>0x00000000</treble>
+					<bassFrequency>0x00000000</bassFrequency>
+					<trebleFrequency>0x00000000</trebleFrequency>
+				</equalizer>
+				<envelope1>
+					<attack>0xB92DFA00</attack>
+					<decay>0x03926CE8</decay>
+					<sustain>0x80000000</sustain>
+					<release>0xFC6D9334</release>
+				</envelope1>
+				<envelope2>
+					<attack>0x80000000</attack>
+					<decay>0xFC6D9334</decay>
+					<sustain>0x80000000</sustain>
+					<release>0xFC6D9334</release>
+				</envelope2>
+				<envelope3>
+					<attack>0xB92DFA00</attack>
+					<decay>0xF25BF480</decay>
+					<sustain>0x33333300</sustain>
+					<release>0x03926CE8</release>
+				</envelope3>
+				<envelope4>
+					<attack>0xB92DFA00</attack>
+					<decay>0xF25BF480</decay>
+					<sustain>0x33333300</sustain>
+					<release>0x03926CE8</release>
+				</envelope4>
+				<lfo1Rate>0x0147AE14</lfo1Rate>
+				<lfo2Rate>0x0147AE14</lfo2Rate>
+				<patchCables>
+					<patchCable>
+						<source>envelope2</source>
+						<destination>pitch</destination>
+						<amount>0x66666680</amount>
+						<polarity>unipolar</polarity>
+					</patchCable>
+					<patchCable>
+						<source>lfo2</source>
+						<destination>pan</destination>
+						<amount>0x7FFFFFFF</amount>
+						<polarity>bipolar</polarity>
+					</patchCable>
+				</patchCables>
+				<modFXOffset>0x00000000</modFXOffset>
+				<modFXFeedback>0x00000000</modFXFeedback>
+			</defaultParams>
+			<midiKnobs></midiKnobs>
+		</sound>
+		<kit presetName="Synth Kit" presetFolder="KITS" clipInstances="0x000000000000090080000002">
+			<soundSources>
+				<sound name="Kick" polyphonic="1" voicePriority="1" sideChainSend="2147483647" mode="subtractive" lpfMode="24dB" hpfMode="HPLadder" filterRoute="H2L" maxVoices="8">
+					<osc1 type="none" />
+					<osc2 type="sine" />
+					<lfo1>
+						<type>sine</type>
+						<rate>0x00000000</rate>
+						<depth>0x7FFFFFFF</depth>
+					</lfo1>
+					<lfo2>
+						<type>sine</type>
+						<rate>0x00000000</rate>
+						<depth>0x7FFFFFFF</depth>
+					</lfo2>
+					<unison>
+						<num>1</num>
+						<detune>0x00000000</detune>
+					</unison>
+					<defaultParams>
+						<volume>0x7FFFFFFF</volume>
+						<pan>0x00000000</pan>
+						<oscAVolume>0x80000000</oscAVolume>
+						<oscBVolume>0x7FFFFFFF</oscBVolume>
+						<noiseVolume>0x80000000</noiseVolume>
+						<lpfFrequency>0x7FFFFFFF</lpfFrequency>
+						<lpfResonance>0x80000000</lpfResonance>
+						<hpfFrequency>0x80000000</hpfFrequency>
+						<hpfResonance>0x80000000</hpfResonance>
+						<pitch>0x00000000</pitch>
+						<reverbAmount>0x80000000</reverbAmount>
+						<delayRate>0x80000000</delayRate>
+						<envelope1>
+							<attack>0x80000000</attack>
+							<decay>0x00F4A0D8</decay>
+							<sustain>0x80000000</sustain>
+							<release>0xECD16340</release>
+						</envelope1>
+						<envelope2>
+							<attack>0xB92DFA00</attack>
+							<decay>0xF25BF480</decay>
+							<sustain>0x33333300</sustain>
+							<release>0x03926CE8</release>
+						</envelope2>
+					</defaultParams>
+					<midiKnobs></midiKnobs>
+				</sound>
+			</soundSources>
+			<selectedDrumIndex>0</selectedDrumIndex>
+		</kit>
+	</instruments>
+	<sessionClips>
+		<instrumentClip clipName="Bass Clip" instrumentPresetName="Wobble Bass" instrumentPresetFolder="SYNTHS" length="192" isPlaying="1">
+			<soundParams volume="0x333332FF" pan="0x00000000" lpfFrequency="0xF74A7730" lpfResonance="0x00000000" hpfFrequency="0x80000000" hpfResonance="0x80000000" reverbAmount="0x80000000" delayRate="0x80000000" arpeggiatorRate="0x7FFFFFFF" />
+			<noteRows>
+				<noteRow y="48" noteDataWithLift="0x0000000000000360724014" noteDataWithSplitProb="0x0000000000000360724014000000" />
+				<noteRow y="51" noteDataWithLift="0x0000006000000360724014" noteDataWithSplitProb="0x0000006000000360724014000000" />
+				<noteRow y="53" noteDataWithLift="0x" noteDataWithSplitProb="0x" />
+			</noteRows>
+			<columnControls>
+				<leftCol type="VELOCITY" />
+				<rightCol type="MOD" />
+			</columnControls>
+		</instrumentClip>
+		<instrumentClip clipName="Lead Clip" instrumentPresetName="Laser Lead" instrumentPresetFolder="SYNTHS" length="384" isPlaying="1">
+			<soundParams volume="0x0CCCCCFF" pan="0x00000000" lpfFrequency="0x32EFB2C0" lpfResonance="0xB3333340" hpfFrequency="0x80000000" hpfResonance="0x80000000" reverbAmount="0xE6666680" delayRate="0xD9999980" arpeggiatorRate="0x7FFFFFFF" />
+			<noteRows>
+				<noteRow y="60" noteDataWithLift="0x0000000000000120664014" noteDataWithSplitProb="0x0000000000000120664014000000" />
+				<noteRow y="63" noteDataWithLift="0x0000004800000120664014" noteDataWithSplitProb="0x0000004800000120664014000000" />
+				<noteRow y="67" noteDataWithLift="0x0000009000000120664014" noteDataWithSplitProb="0x0000009000000120664014000000" />
+				<noteRow y="70" noteDataWithLift="0x000000D800000120664014" noteDataWithSplitProb="0x000000D800000120664014000000" />
+			</noteRows>
+			<columnControls>
+				<leftCol type="VELOCITY" />
+				<rightCol type="MOD" />
+			</columnControls>
+		</instrumentClip>
+		<instrumentClip clipName="Drum Clip" instrumentPresetName="Synth Kit" instrumentPresetFolder="KITS" length="384" isPlaying="1">
+			<kitParams volume="0x7FFFFFFF" pan="0x40000000" />
+			<noteRows>
+				<noteRow drumIndex="0" noteDataWithLift="0x00000000000001207940140000006000000120794014000000C0000001207940140000012000000120794014" noteDataWithSplitProb="0x00000000000001207940140000000000006000000120794014000000000000C0000001207940140000000000012000000120794014000000" />
+			</noteRows>
+			<columnControls>
+				<leftCol type="VELOCITY" />
+				<rightCol type="MOD" />
+			</columnControls>
+		</instrumentClip>
+	</sessionClips>
+	<reverb roomSize="1503238528" dampening="644245120" width="1717986944" hpf="0" pan="0" model="0">
+		<compressor attack="0" release="0" syncLevel="0" compHPF="0" compBlend="1073741824" shape="0" volume="0" />
+	</reverb>
+	<delay pingPong="1" analog="0" syncLevel="6" syncType="0" />
+	<sidechain attack="326417" release="923" syncLevel="0" syncType="0" />
+	<audioCompressor attack="0" release="0" thresh="0" ratio="0" compHPF="0" compBlend="2147483647" />
+	<stutter quantized="1" reverse="0" pingPong="0" />
+	<songParams reverbAmount="0x00000000" volume="0x00000000" pan="0x00000000" sidechainCompressorShape="0x3FFFFFFF" sidechainCompressorVolume="0x80000000" modFXRate="0x80000000" modFXDepth="0x80000000" modFXOffset="0x80000000" modFXFeedback="0x80000000" stutterRate="0x80000000" sampleRateReduction="0x80000000" bitCrush="0x80000000" compressorThreshold="0x80000000" lpfMorph="0x80000000" hpfMorph="0x80000000" modFXCurrentParam="offset" currentFilterType="lpf">
+		<delay rate="0x00000000" feedback="0xF3333300" />
+		<lpf frequency="0x7FFFFFFF" resonance="0x80000000" />
+		<hpf frequency="0x80000000" resonance="0x80000000" />
+		<eq bass="0x00000000" treble="0x00000000" bassFrequency="0x80000000" trebleFrequency="0x80000000" />
+	</songParams>
+</song>

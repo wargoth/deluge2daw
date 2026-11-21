@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song
+	firmwareVersion="c1.3.0"
+	earliestCompatibleFirmware="4.1.0-alpha"
+	timePerTimerTick="229"
+	timerTickFraction="-1342177280"
+	rootNote="0"
+	inputTickMagnitude="2"
+	swingAmount="0"
+	swingInterval="7"
+	sessionLayout="1">
+	<songParams
+		reverbAmount="0x80000000"
+		volume="0x00000000"
+		pan="0x00000000"
+		tempo="0x00002EE0" />
+	<instruments>
+		<sound
+			presetName="SYNT1"
+			presetFolder="SYNTHS"
+			polyphonic="poly"
+			mode="subtractive"
+			lpfMode="24dB"
+			hpfMode="HPLadder"
+			colour="10"
+			isMutedInArrangement="0"
+			clipInstances="0x000000000000018000000000">
+			<osc1 type="saw" transpose="0" cents="0" />
+			<osc2 type="square" transpose="-12" cents="0" />
+		</sound>
+	</instruments>
+	<sections>
+		<section id="0" numRepeats="4" />
+	</sections>
+	<sessionClips>
+		<instrumentClip
+			instrumentPresetName="SYNT1"
+			instrumentPresetFolder="SYNTHS"
+			isPlaying="1"
+			length="384"
+			colourOffset="0"
+			section="0">
+			<soundParams
+				volume="0x4CCCCCA8"
+				pan="0x00000000"
+				reverbAmount="0x80000000"
+				lpfFrequency="0x40000000"
+				lpfResonance="0x80000000" />
+			<noteRows>
+				<noteRow
+					y="60"
+					muted="0"
+					noteData="0x000000000000006064140000006000000060500A" />
+			</noteRows>
+		</instrumentClip>
+	</sessionClips>
+</song>

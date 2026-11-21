@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song
+	firmwareVersion="3.1.5"
+	earliestCompatibleFirmware="3.1.0"
+	timePerTimerTick="215"
+	timerTickFraction="1426063360"
+	rootNote="0"
+	inputTickMagnitude="2"
+	swingAmount="0"
+	swingInterval="7"
+	sessionLayout="0">
+	<songParams
+		reverbAmount="0x80000000"
+		volume="0x00000000"
+		pan="0x00000000" />
+	<instruments>
+		<sound
+			presetName="LEGACY_SYNT"
+			presetFolder="SYNTHS"
+			polyphonic="poly"
+			mode="subtractive"
+			colour="30"
+			isMutedInArrangement="0"
+			trackInstances="0x000000000000018000000000000001800000030080000000">
+			<osc1 type="saw" transpose="0" cents="0" />
+			<defaultParams
+				volume="0x4CCCCCA8"
+				pan="0x00000000" />
+		</sound>
+		<midi
+			channel="0"
+			colour="40"
+			isMutedInArrangement="0"
+			trackInstances="0x000000000000018000000001" />
+	</instruments>
+	<sections>
+		<section id="0" numRepeats="-1" />
+	</sections>
+	<tracks>
+		<instrumentClip
+			instrumentPresetName="LEGACY_SYNT"
+			instrumentPresetFolder="SYNTHS"
+			isPlaying="1"
+			length="384"
+			section="0">
+			<noteRows>
+				<noteRow
+					y="60"
+					muted="0"
+					noteData="0x00000000000000606414" />
+			</noteRows>
+		</instrumentClip>
+		<instrumentClip
+			midiChannel="0"
+			isPlaying="1"
+			length="384"
+			section="0">
+			<noteRows>
+				<noteRow
+					y="48"
+					muted="0"
+					noteData="0x00000000000000C06414" />
+			</noteRows>
+		</instrumentClip>
+	</tracks>
+	<arrangementOnlyClips>
+		<instrumentClip
+			instrumentPresetName="LEGACY_SYNT"
+			instrumentPresetFolder="SYNTHS"
+			isPlaying="0"
+			length="384"
+			section="255">
+			<noteRows>
+				<noteRow
+					y="72"
+					muted="0"
+					noteData="0x00000000000000607F14" />
+			</noteRows>
+		</instrumentClip>
+	</arrangementOnlyClips>
+</song>

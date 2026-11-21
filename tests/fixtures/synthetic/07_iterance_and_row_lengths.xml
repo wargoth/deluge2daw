@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song
+	firmwareVersion="c1.3.0"
+	earliestCompatibleFirmware="4.1.0-alpha"
+	timePerTimerTick="229"
+	timerTickFraction="-1342177280"
+	rootNote="0"
+	inputTickMagnitude="2"
+	swingAmount="0"
+	swingInterval="7"
+	sessionLayout="1">
+	<songParams
+		reverbAmount="0x80000000"
+		volume="0x00000000"
+		pan="0x00000000"
+		tempo="0x00002EE0" />
+	<instruments>
+		<sound
+			presetName="POLY_RHYTHM"
+			presetFolder="SYNTHS"
+			polyphonic="poly"
+			mode="subtractive"
+			colour="5"
+			isMutedInArrangement="0"
+			clipInstances="0x000000000000048000000000">
+			<osc1 type="saw" transpose="0" cents="0" />
+		</sound>
+	</instruments>
+	<sections>
+		<section id="0" numRepeats="0" />
+	</sections>
+	<sessionClips>
+		<instrumentClip
+			instrumentPresetName="POLY_RHYTHM"
+			instrumentPresetFolder="SYNTHS"
+			isPlaying="1"
+			length="384"
+			sequenceDirection="forward"
+			section="0">
+			<soundParams
+				volume="0x4CCCCCA8"
+				pan="0x00000000" />
+			<noteRows>
+				<!-- Row 1: length 288 (3 beats), pingpong (period 2*3=6 beats), iterance 1-of-3 (0301) -->
+				<noteRow
+					y="60"
+					muted="0"
+					length="288"
+					sequenceDirection="pingpong"
+					noteDataWithSplitProb="0x0000000000000060644014030100" />
+				<!-- Row 2: length 384 (4 beats), reverse, FIRST (0001) and LAST (0002) notes -->
+				<noteRow
+					y="64"
+					muted="0"
+					length="384"
+					sequenceDirection="reverse"
+					noteDataWithSplitProb="0x00000000000000606440140001000000012000000060644014000200" />
+			</noteRows>
+		</instrumentClip>
+	</sessionClips>
+</song>

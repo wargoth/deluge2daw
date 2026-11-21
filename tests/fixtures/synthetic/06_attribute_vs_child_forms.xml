@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song
+	firmwareVersion="c1.3.0"
+	earliestCompatibleFirmware="4.1.0-alpha">
+	<timePerTimerTick>229</timePerTimerTick>
+	<timerTickFraction>-1342177280</timerTickFraction>
+	<rootNote>0</rootNote>
+	<inputTickMagnitude>2</inputTickMagnitude>
+	<swingAmount>0</swingAmount>
+	<swingInterval>7</swingInterval>
+	<sessionLayout>1</sessionLayout>
+	<songParams>
+		<reverbAmount>0x80000000</reverbAmount>
+		<volume>0x00000000</volume>
+		<pan>0x00000000</pan>
+		<tempo>0x00002EE0</tempo>
+	</songParams>
+	<instruments>
+		<audioTrack name="AUDIO1" mode="Sampler" colour="46" />
+		<sound presetName="CHILD_SYNT" presetFolder="SYNTHS">
+			<polyphonic>poly</polyphonic>
+			<mode>subtractive</mode>
+			<colour>12</colour>
+			<isMutedInArrangement>0</isMutedInArrangement>
+			<clipInstances>0x000000000000018000000001</clipInstances>
+			<osc1>
+				<type>saw</type>
+				<transpose>0</transpose>
+				<cents>0</cents>
+			</osc1>
+		</sound>
+	</instruments>
+	<sections>
+		<section>
+			<id>0</id>
+			<numRepeats>4</numRepeats>
+		</section>
+	</sections>
+	<sessionClips>
+		<!-- Duplicate attributes on audioClip as emitted by real c1.3.0 firmware -->
+		<audioClip
+			trackName="AUDIO1"
+			filePath="SAMPLES/AUDIO/loop1.wav"
+			startSamplePos="0"
+			endSamplePos="88200"
+			pitchSpeedIndependent="1"
+			attack="-2147483648"
+			priority="1"
+			overdubsShouldCloneAudioTrack="1"
+			isPlaying="1"
+			isSoloing="0"
+			isArmedForRecording="0"
+			length="384"
+			colourOffset="58"
+			section="0"
+			isPlaying="1"
+			isSoloing="0"
+			isArmedForRecording="0"
+			length="384"
+			colourOffset="58"
+			section="0">
+			<params volume="0x4CCCCCA8" pan="0x00000000" />
+		</audioClip>
+		<instrumentClip>
+			<instrumentPresetName>CHILD_SYNT</instrumentPresetName>
+			<instrumentPresetFolder>SYNTHS</instrumentPresetFolder>
+			<isPlaying>1</isPlaying>
+			<length>384</length>
+			<section>0</section>
+			<soundParams>
+				<volume>0x4CCCCCA8</volume>
+				<pan>0x00000000</pan>
+			</soundParams>
+			<noteRows>
+				<noteRow>
+					<y>60</y>
+					<muted>0</muted>
+					<noteDataWithSplitProb>0x0000000000000060644014000000</noteDataWithSplitProb>
+				</noteRow>
+			</noteRows>
+		</instrumentClip>
+	</sessionClips>
+</song>

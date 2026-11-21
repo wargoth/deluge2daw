@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song
+	firmwareVersion="c1.3.0"
+	earliestCompatibleFirmware="4.1.0-alpha"
+	timePerTimerTick="229"
+	timerTickFraction="-1342177280"
+	rootNote="0"
+	inputTickMagnitude="2"
+	swingAmount="0"
+	swingInterval="7"
+	sessionLayout="1">
+	<songParams
+		reverbAmount="0x80000000"
+		volume="0x00000000"
+		pan="0x00000000"
+		tempo="0x00002EE0" />
+	<instruments>
+		<sound
+			presetName="SYNT_FILL"
+			presetFolder="SYNTHS"
+			polyphonic="poly"
+			mode="subtractive"
+			colour="20"
+			isMutedInArrangement="0"
+			clipInstances="0x000000000000018000000000">
+			<osc1 type="saw" transpose="0" cents="0" />
+		</sound>
+	</instruments>
+	<sections>
+		<section id="0" numRepeats="4" />
+	</sections>
+	<sessionClips>
+		<instrumentClip
+			instrumentPresetName="SYNT_FILL"
+			instrumentPresetFolder="SYNTHS"
+			isPlaying="1"
+			length="384"
+			colourOffset="0"
+			section="0">
+			<soundParams
+				volume="0x4CCCCCA8"
+				pan="0x00000000" />
+			<noteRows>
+				<noteRow
+					y="60"
+					muted="0"
+					noteDataWithIteranceAndFill="0x0000000000000060644014000000000060000000606440140001000000C0000000606440140002" />
+			</noteRows>
+		</instrumentClip>
+	</sessionClips>
+</song>

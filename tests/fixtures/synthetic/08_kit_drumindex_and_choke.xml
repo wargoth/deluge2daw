@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song
+	firmwareVersion="c1.3.0"
+	earliestCompatibleFirmware="4.1.0-alpha"
+	timePerTimerTick="229"
+	timerTickFraction="-1342177280"
+	rootNote="0"
+	inputTickMagnitude="2"
+	swingAmount="0"
+	swingInterval="7"
+	sessionLayout="1">
+	<songParams
+		reverbAmount="0x80000000"
+		volume="0x00000000"
+		pan="0x00000000"
+		tempo="0x00002EE0" />
+	<instruments>
+		<kit
+			presetName="DRUMKIT1"
+			presetFolder="KITS"
+			colour="23"
+			isMutedInArrangement="0"
+			clipInstances="0x000000000000018000000000000001800000018000000001">
+			<soundSources>
+				<!-- Drum 0: Kick (sample, poly) -->
+				<sound name="KICK" polyphonic="poly" mode="subtractive">
+					<osc1 type="sample" loopMode="once" reversed="0" fileName="SAMPLES/DRUMS/kick.wav" transpose="0" cents="0">
+						<zone startSamplePos="0" endSamplePos="22050" />
+					</osc1>
+				</sound>
+				<!-- Drum 1: Snare (sample, poly) -->
+				<sound name="SNARE" polyphonic="poly" mode="subtractive">
+					<osc1 type="sample" loopMode="once" reversed="0" fileName="SAMPLES/DRUMS/snare.wav" transpose="0" cents="0">
+						<zone startSamplePos="0" endSamplePos="22050" />
+					</osc1>
+				</sound>
+				<!-- Drum 2: Closed Hat (sample, choke) -->
+				<sound name="HAT_CL" polyphonic="choke" mode="subtractive">
+					<osc1 type="sample" loopMode="cut" reversed="0" fileName="SAMPLES/DRUMS/hat_closed.wav" transpose="0" cents="0">
+						<zone startSamplePos="0" endSamplePos="11025" />
+					</osc1>
+				</sound>
+				<!-- Drum 3: Open Hat (sample, choke — overlaps with Closed Hat) -->
+				<sound name="HAT_OP" polyphonic="choke" mode="subtractive">
+					<osc1 type="sample" loopMode="once" reversed="0" fileName="SAMPLES/DRUMS/hat_open.wav" transpose="0" cents="0">
+						<zone startSamplePos="0" endSamplePos="44100" />
+					</osc1>
+				</sound>
+			</soundSources>
+		</kit>
+	</instruments>
+	<sections>
+		<section id="0" numRepeats="4" />
+		<section id="1" numRepeats="4" />
+	</sections>
+	<sessionClips>
+		<!-- Clip A (active kit clip, section 0): all 4 drums, overlapping choke hits on Drum 3 (pos 0, len 192) cut by Drum 2 (pos 96, len 96) -->
+		<instrumentClip
+			instrumentPresetName="DRUMKIT1"
+			instrumentPresetFolder="KITS"
+			isPlaying="1"
+			length="384"
+			section="0">
+			<kitParams volume="0x4CCCCCA8" pan="0x00000000" />
+			<noteRows>
+				<noteRow drumIndex="0" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000000000C000000060644014000000">
+					<soundParams volume="0x4CCCCCA8" pan="0x00000000" />
+				</noteRow>
+				<noteRow drumIndex="1" muted="0" noteDataWithSplitProb="0x00000060000000606440140000000000012000000060644014000000">
+					<soundParams volume="0x4CCCCCA8" pan="0x00000000" />
+				</noteRow>
+				<noteRow drumIndex="2" muted="0" noteDataWithSplitProb="0x0000006000000060644014000000">
+					<soundParams volume="0x4CCCCCA8" pan="0x10000000" />
+				</noteRow>
+				<noteRow drumIndex="3" muted="0" noteDataWithSplitProb="0x00000000000000C0644014000000">
+					<soundParams volume="0x4CCCCCA8" pan="0xF0000000" />
+				</noteRow>
+			</noteRows>
+		</instrumentClip>
+		<!-- Clip B (section 1): lacks drum 0, has drum 1 with different volume, and an unassigned row (drumIndex=65535) -->
+		<instrumentClip
+			instrumentPresetName="DRUMKIT1"
+			instrumentPresetFolder="KITS"
+			isPlaying="0"
+			length="384"
+			section="1">
+			<kitParams volume="0x4CCCCCA8" pan="0x00000000" />
+			<noteRows>
+				<noteRow drumIndex="1" muted="0" noteDataWithSplitProb="0x00000060000000607F4014000000">
+					<soundParams volume="0x20000000" pan="0x00000000" />
+				</noteRow>
+				<noteRow drumIndex="65535" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000">
+					<soundParams volume="0x4CCCCCA8" pan="0x00000000" />
+				</noteRow>
+			</noteRows>
+		</instrumentClip>
+	</sessionClips>
+</song>

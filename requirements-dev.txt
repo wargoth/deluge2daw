@@ -1,0 +1,4 @@
+xmlschema>=2.0
+pytest>=7.0
+# Optional read-back oracle (install manually when needed):
+# dawproject-py @ git+https://github.com/roex-audio/dawproject-py

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song
+	firmwareVersion="c1.3.0"
+	earliestCompatibleFirmware="4.1.0-alpha"
+	timePerTimerTick="229"
+	timerTickFraction="-1342177280"
+	rootNote="0"
+	inputTickMagnitude="2"
+	swingAmount="0"
+	swingInterval="7"
+	sessionLayout="1">
+	<songParams
+		reverbAmount="0x80000000"
+		volume="0x00000000"
+		pan="0x00000000"
+		tempo="0x00002EE0" />
+	<instruments>
+		<audioTrack
+			name="LOOP_TRK"
+			mode="Sampler"
+			inputChannel="left"
+			colour="46"
+			isMutedInArrangement="0"
+			clipInstances="0x000000000000018000000000" />
+	</instruments>
+	<sections>
+		<section id="0" numRepeats="4" />
+	</sections>
+	<sessionClips>
+		<audioClip
+			trackName="LOOP_TRK"
+			filePath="SAMPLES/AUDIO/loop1.wav"
+			startSamplePos="0"
+			endSamplePos="88200"
+			pitchSpeedIndependent="1"
+			linearInterpolation="0"
+			reversed="0"
+			attack="-2147483648"
+			priority="1"
+			transpose="0"
+			cents="0"
+			isPlaying="1"
+			length="384"
+			colourOffset="58"
+			section="0">
+			<params
+				volume="0x4CCCCCA8"
+				pan="0x00000000"
+				reverbAmount="0x80000000" />
+		</audioClip>
+	</sessionClips>
+</song>
