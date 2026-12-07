@@ -16,7 +16,7 @@ Use this procedure to verify generated `.dawproject` archives in Bitwig Studio, 
 2. Open each `.dawproject` file in Bitwig Studio 5.0.9 or newer.
 3. Compare the loaded project with the generated `<stem>.conversion-report.md` file.
 
-## 2. Milestone Gates (M1 - M4)
+## 2. Milestone Gates (M1 - M5)
 
 | Gate | Fixture | Check | Expected Result | Status |
 |---|---|---|---|---|
@@ -24,6 +24,7 @@ Use this procedure to verify generated `.dawproject` archives in Bitwig Studio, 
 | **M2** | `08_kit_drumindex_and_choke.xml`, `10_audio_clip_and_arranger.xml` | Kit playback, choke truncation, audio warp bounds | Sample drum children play immediately. Closed hat cuts open hat at beat 1.0. Audio clip plays `loop1.wav` over 4 beats. | Automated XSD + round-trip verified; ready for manual Bitwig UI check |
 | **M3** | `09_synth_multi_clip_params_and_mpe.xml`, `MODULATION_SONG.xml` | MPE expressions, Equalizer, Compressor, FX sends | Per-note pitch bend, timbre, and pressure load on notes. Clip CC1 loads. EQ, Compressor, and Return sends load. | Automated XSD + round-trip verified; ready for manual Bitwig UI check |
 | **M4** | All 10 synthetic + 10 real fixtures | CLI flags and `conversion-report.md` | Every fixture converts with `--validate`. Report lists synth patch parameters and categorized notices. | Automated M4 test suite passing |
+| **M5** | `MODULATION_SONG.xml`, `09_synth_multi_clip_params_and_mpe.xml` | `DelugeSynth` VST3 auto-loading & audio playback in Bitwig Studio | With `DelugeSynth.vst3` installed, Bitwig loads `DelugeSynth` on each synth track with the converted patch name and settings, plays audio without duplicate EQ/Comp/Reverb/Delay devices, and receives MPE on fixture 09. | Automated XSD + round-trip + `.vstpreset` codec verified; ready for manual Bitwig UI check |
 
 ## 3. Schema and Host Interpretation Items
 

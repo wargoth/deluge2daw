@@ -81,6 +81,10 @@ from deluge2daw.deluge.parse import (
     parse_song_xml,
     sanitize_duplicate_attributes,
 )
+from deluge2daw.deluge.sound_xml import (
+    build_deluge_vst_state_xml,
+    normalize_sound_xml_for_vst,
+)
 
 __all__ = [
     "CUSTOM_1OF1_ITERANCE",
@@ -135,6 +139,7 @@ __all__ = [
     "SoundOutput",
     "SynthDrum",
     "UnisonSpec",
+    "build_deluge_vst_state_xml",
     "calculate_bpm",
     "calculate_bpm_and_ppq",
     "format_preset_slot_name",
@@ -148,6 +153,7 @@ __all__ = [
     "int32_to_unipolar_7bit",
     "iterance_from_legacy_preset_index",
     "iterance_from_legacy_probability_byte",
+    "normalize_sound_xml_for_vst",
     "parse_song_file",
     "parse_song_xml",
     "sanitize_duplicate_attributes",

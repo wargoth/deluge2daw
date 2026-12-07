@@ -7,6 +7,13 @@ from dataclasses import replace
 import math
 from pathlib import Path
 
+from deluge2daw.vstpreset import (
+    DELUGE_SYNTH_COMPONENT_CID,
+    DELUGE_SYNTH_NAME,
+    DELUGE_SYNTH_VENDOR,
+    DELUGE_SYNTH_VERSION,
+    build_vstpreset_bytes,
+)
 from deluge2daw.deluge.ir import (
     ArpSpec,
     AudioClip,
@@ -26,6 +33,7 @@ from deluge2daw.deluge.ir import (
     SoundOutput,
     SynthDrum,
 )
+from deluge2daw.deluge.sound_xml import build_deluge_vst_state_xml
 from deluge2daw.semantics.arrangement import WHITE_CLIP_COLOUR_HEX, build_arrangement
 from deluge2daw.semantics.ir_plan import (
     ArrangerClipPlan,
@@ -36,12 +44,14 @@ from deluge2daw.semantics.ir_plan import (
     EnvelopePointPlan,
     KitDrumPlan,
     NoteClipPlan,
+    PluginStateAssetPlan,
     SampleAssetPlan,
     SongPlan,
     TrackPlan,
 )
 from deluge2daw.semantics.policy import (
     VALID_KIT_MODES,
+    VALID_SYNTH_PLUGINS,
     SemanticPolicy,
     apply_probability_to_clip,
     expand_kit_notes_and_audio_hits,
@@ -672,6 +682,83 @@ def _build_kit_drum_plans(
     return tuple(drum_plans)
 
 
+def _find_active_instrument_clip(
+    output: SoundOutput,
+    all_ir_clips: Sequence[SessionClip],
+) -> InstrumentClip | None:
+    if output.active_clip_index is not None:
+        for c in all_ir_clips:
+            if (
+                c.output_index == output.output_index
+                and isinstance(c, InstrumentClip)
+                and c.clip_index == output.active_clip_index
+                and c.is_arrangement_only == output.active_clip_is_arrangement_only
+            ):
+                return c
+    for c in all_ir_clips:
+        if c.output_index == output.output_index and isinstance(c, InstrumentClip):
+            return c
+    return None
+
+
+def _track_clips_use_mpe(clips: Sequence[NoteClipPlan | AudioClipPlan]) -> bool:
+    for clip in clips:
+        if not isinstance(clip, NoteClipPlan):
+            continue
+        for note in (*clip.notes, *clip.fill_notes, *clip.last_iterance_notes):
+            if note.pitch_bend_points or note.timbre_points or note.pressure_points:
+                return True
+    return False
+
+
+def _strip_deluge_vst_unbound_clip_envelopes(
+    clip_plan: NoteClipPlan,
+    track_id: str,
+    notices: list[ConversionNotice],
+    reported_keys: set[tuple[str, str]],
+) -> NoteClipPlan:
+    """Strip unbound `param` / `static_diff` / `unmapped_param` envelopes from a DelugeSynth clip."""
+    kept: list[EnvelopePlan] = []
+    changed = False
+    for env in clip_plan.envelopes:
+        if env.target_kind in ("param", "static_diff", "unmapped_param"):
+            changed = True
+            key = (track_id, env.param_name)
+            if env.points and key not in reported_keys:
+                reported_keys.add(key)
+                notices.append(
+                    ConversionNotice(
+                        code="DELUGE_VST_AUTOMATION_UNMAPPED",
+                        message=(
+                            f"Clip {clip_plan.name!r} on DelugeSynth track {track_id} has "
+                            f"{'static diff' if env.is_static_override else 'automated'} parameter "
+                            f"{env.param_name!r} ({len(env.points)} points) not bound to VST3 automation"
+                        ),
+                        level="notice",
+                        context=f"{track_id}:{clip_plan.name}:{env.param_name}",
+                    )
+                )
+            continue
+        kept.append(env)
+    return replace(clip_plan, envelopes=tuple(kept)) if changed else clip_plan
+
+
+def _has_sidechain_ducking(output: OutputTrack) -> bool:
+    ap = output.active_params
+    drum_sidechain = isinstance(output, KitOutput) and any(
+        getattr(d, "sidechain_send", 0) not in (0, -2147483648) for d in output.drums
+    )
+    return (
+        output.sidechain_send not in (0, -2147483648)
+        or drum_sidechain
+        or (output.sidechain is not None and output.sidechain.volume > 0)
+        or (
+            "sidechainCompressorVolume" in ap
+            and ap["sidechainCompressorVolume"].current_value > -2147483648
+        )
+    )
+
+
 def _build_track_devices(
     output: OutputTrack,
     track_id: str,
@@ -797,18 +884,7 @@ def _build_track_devices(
     comp_non_neutral = comp is not None and (
         comp.thresh != 0 or comp.ratio > 0 or comp.attack > 0 or comp.release > 0
     )
-    drum_sidechain = isinstance(output, KitOutput) and any(
-        getattr(d, "sidechain_send", 0) not in (0, -2147483648) for d in output.drums
-    )
-    sc_send_active = (
-        output.sidechain_send not in (0, -2147483648)
-        or drum_sidechain
-        or (output.sidechain is not None and output.sidechain.volume > 0)
-        or (
-            "sidechainCompressorVolume" in ap
-            and ap["sidechainCompressorVolume"].current_value > -2147483648
-        )
-    )
+    sc_send_active = _has_sidechain_ducking(output)
     thresh_param_active = (
         (
             "compressorThreshold" in ap
@@ -871,11 +947,34 @@ def _build_track_devices(
     return tuple(devices)
 
 
+_CANON_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
+    "volume": ("volume", "volumePostFX", "volumePostReverbSend"),
+    "delayFeedback": ("delayFeedback", "delayRate"),
+    "compressorThreshold": ("compressorThreshold", "sidechainCompressorVolume"),
+    "transpose": ("transpose", "pitch"),
+}
+
+
+def _find_active_param_curve(
+    active_params: Mapping[str, ParamCurve],
+    canon_name: str,
+) -> ParamCurve | None:
+    for key in _CANON_PARAM_ALIASES.get(canon_name, (canon_name,)):
+        curve = active_params.get(key)
+        if curve is not None:
+            return curve
+    return None
+
+
 def _build_track_arrangement_envelopes(
     track: TrackPlan,
     output: OutputTrack,
     arrangement_instances: tuple[ArrangerClipPlan, ...],
     ppq: int,
+    *,
+    is_deluge_vst_track: bool = False,
+    notices: list[ConversionNotice] | None = None,
+    reported_unmapped_keys: set[tuple[str, str]] | None = None,
 ) -> tuple[EnvelopePlan, ...]:
     """Build arrangement/track-level `EnvelopePlan`s from clip automation curves and multi-clip parameter diffs."""
     all_clips = (*track.session_clips, *track.arrangement_only_clips)
@@ -886,6 +985,25 @@ def _build_track_arrangement_envelopes(
         if mapped_info is None:
             continue
         _, target_kind, unit, _ = mapped_info
+        if is_deluge_vst_track and target_kind == "param":
+            out_curve = _find_active_param_curve(output.active_params, canon_name)
+            if out_curve is not None and out_curve.is_automated and notices is not None:
+                key = (track.track_id, canon_name)
+                if reported_unmapped_keys is None or key not in reported_unmapped_keys:
+                    if reported_unmapped_keys is not None:
+                        reported_unmapped_keys.add(key)
+                    notices.append(
+                        ConversionNotice(
+                            code="DELUGE_VST_AUTOMATION_UNMAPPED",
+                            message=(
+                                f"Track {output.name!r} ({track.track_id}) has automated parameter "
+                                f"{canon_name!r} ({len(out_curve.points)} points) not bound to VST3 automation"
+                            ),
+                            level="notice",
+                            context=f"{track.track_id}:{canon_name}",
+                        )
+                    )
+            continue
 
         has_clip_auto = any(
             not e.is_static_override
@@ -921,7 +1039,7 @@ def _build_track_arrangement_envelopes(
             for inst in arrangement_instances
         )
 
-        out_curve = output.active_params.get(canon_name)
+        out_curve = _find_active_param_curve(output.active_params, canon_name)
         has_out_auto = out_curve is not None and out_curve.is_automated
 
         if not (has_clip_auto or has_static_diff or has_out_auto):
@@ -1104,6 +1222,7 @@ def build_song_plan(
     *,
     kit_mode: str | None = None,
     bundle_audio: bool | None = None,
+    synth_plugin: str | None = None,
 ) -> SongPlan:
     """Transform a parsed `DelugeSong` IR into a target-neutral `SongPlan` in beats.
 
@@ -1121,6 +1240,13 @@ def build_song_plan(
     if eff_kit_mode not in VALID_KIT_MODES:
         raise ValueError(
             f"Unsupported kit_mode {eff_kit_mode!r}; expected one of {VALID_KIT_MODES}"
+        )
+    eff_synth_plugin = (
+        synth_plugin if synth_plugin is not None else active_policy.synth_plugin
+    ).strip().lower()
+    if eff_synth_plugin not in VALID_SYNTH_PLUGINS:
+        raise ValueError(
+            f"Unsupported synth_plugin {eff_synth_plugin!r}; expected one of {VALID_SYNTH_PLUGINS}"
         )
     eff_bundle_audio = (
         bool(bundle_audio) if bundle_audio is not None else bool(active_policy.bundle_audio)
@@ -1178,6 +1304,7 @@ def build_song_plan(
     arr_only_clips_by_idx: dict[int, NoteClipPlan | AudioClipPlan] = {}
     session_clips_by_out: dict[int, list[NoteClipPlan | AudioClipPlan]] = {}
     arr_only_clips_by_out: dict[int, list[NoteClipPlan | AudioClipPlan]] = {}
+    reported_deluge_vst_unmapped: set[tuple[str, str]] = set()
 
     def _process_clip_pool(
         pool: tuple[SessionClip, ...],
@@ -1189,6 +1316,7 @@ def build_song_plan(
                 continue
             out = outputs_by_idx[ir_clip.output_index]
             track_id = f"t{out.output_index}"
+            is_deluge_vst_track = eff_synth_plugin == "deluge-vst" and isinstance(out, SoundOutput)
             is_active = (
                 out.active_clip_index == ir_clip.clip_index
                 and out.active_clip_is_arrangement_only == ir_clip.is_arrangement_only
@@ -1275,9 +1403,20 @@ def build_song_plan(
                 is_active_clip=is_active,
                 notices=notices,
             )
-            _append_unmapped_automation_notices(
-                nclip_plan.name, track_id, nclip_plan.envelopes, notices
-            )
+            if is_deluge_vst_track:
+                nclip_plan = _strip_deluge_vst_unbound_clip_envelopes(
+                    nclip_plan,
+                    track_id,
+                    notices,
+                    reported_deluge_vst_unmapped,
+                )
+            else:
+                _append_unmapped_automation_notices(
+                    nclip_plan.name,
+                    track_id,
+                    nclip_plan.envelopes,
+                    notices,
+                )
 
             target_by_idx[ir_clip.clip_index] = nclip_plan
             target_by_out.setdefault(out.output_index, []).append(nclip_plan)
@@ -1287,27 +1426,43 @@ def build_song_plan(
 
     # Build initial TrackPlans
     initial_tracks: list[TrackPlan] = []
+    plugin_states: list[PluginStateAssetPlan] = []
 
     for out in song.outputs:
         track_id = f"t{out.output_index}"
+        is_deluge_vst_track = eff_synth_plugin == "deluge-vst" and isinstance(out, SoundOutput)
         out_session_clips = tuple(session_clips_by_out.get(out.output_index, ()))
         out_arr_only_clips = tuple(arr_only_clips_by_out.get(out.output_index, ()))
         all_out_clips = (*out_session_clips, *out_arr_only_clips)
 
-        if not all_out_clips:
+        if not all_out_clips or is_deluge_vst_track:
             for pname, curve in out.active_params.items():
                 if curve.is_automated and scale_deluge_param_value(pname, curve.current_value) is None:
+                    key = (track_id, pname)
+                    if is_deluge_vst_track and key in reported_deluge_vst_unmapped:
+                        continue
                     notices.append(
                         ConversionNotice(
-                            code="UNMAPPED_AUTOMATION_PARAM",
+                            code=(
+                                "DELUGE_VST_AUTOMATION_UNMAPPED"
+                                if is_deluge_vst_track
+                                else "UNMAPPED_AUTOMATION_PARAM"
+                            ),
                             message=(
                                 f"Track {out.name!r} ({track_id}) has automated parameter "
-                                f"{pname!r} ({len(curve.points)} points) with no portable DAWproject target"
+                                f"{pname!r} ({len(curve.points)} points) "
+                                + (
+                                    "not bound to VST3 automation"
+                                    if is_deluge_vst_track
+                                    else "with no portable DAWproject target"
+                                )
                             ),
                             level="notice",
                             context=f"{track_id}:{pname}",
                         )
                     )
+                    if is_deluge_vst_track:
+                        reported_deluge_vst_unmapped.add(key)
 
         automated_or_diff_params: set[str] = set()
         for c in all_out_clips:
@@ -1328,30 +1483,141 @@ def build_song_plan(
         delay_fb_curve = out.active_params.get("delayFeedback")
         delay_rate_curve = out.active_params.get("delayRate")
 
-        vol_lin = deluge_volume_to_linear(vol_curve.current_value) if vol_curve is not None else 0.8
-        pan_norm = deluge_pan_to_norm(pan_curve.current_value) if pan_curve is not None else 0.0
-        rev_lin = (
-            deluge_volume_to_linear(rev_curve.current_value)
-            if (rev_curve is not None and rev_curve.current_value > -2147483648)
-            else 0.0
-        )
-        has_reverb_send = (rev_lin > 0.0) or ("reverbAmount" in automated_or_diff_params)
-
-        delay_fb_active = delay_fb_curve is not None and delay_fb_curve.current_value > -2147483648
-        delay_rate_active = (
-            delay_rate_curve is not None and delay_rate_curve.current_value not in (0, -2147483648)
-        )
-        if delay_fb_active and delay_fb_curve is not None:
-            delay_lin = deluge_volume_to_linear(delay_fb_curve.current_value)
-        elif delay_rate_active and delay_rate_curve is not None:
-            delay_lin = deluge_volume_to_linear(delay_rate_curve.current_value)
-        else:
+        if is_deluge_vst_track and isinstance(out, SoundOutput):
+            # Double-FX avoidance: DelugeSynth renders internal volume/pan/EQ/filter/comp/delay/reverb.
+            vol_lin = 1.0
+            pan_norm = 0.0
+            rev_lin = 0.0
             delay_lin = 0.0
-        has_delay_send = (
-            delay_lin > 0.0
-            or "delayFeedback" in automated_or_diff_params
-            or "delayRate" in automated_or_diff_params
-        )
+            has_reverb_send = False
+            has_delay_send = False
+
+            if _has_sidechain_ducking(out):
+                notices.append(
+                    ConversionNotice(
+                        code="SIDECHAIN_ROUTING_UNSUPPORTED",
+                        message=(
+                            f"Track {out.name!r} uses Deluge sidechain/ducking; "
+                            f"DAWproject 1.0 has no sidechain routing target for {DELUGE_SYNTH_NAME}"
+                        ),
+                        level="notice",
+                        context=track_id,
+                    )
+                )
+
+            active_clip = _find_active_instrument_clip(out, all_ir_clips)
+            mpe_enabled = _track_clips_use_mpe(all_out_clips)
+            track_name = out.name or f"Track {out.output_index + 1}"
+            state_xml = build_deluge_vst_state_xml(
+                out,
+                song=song,
+                active_clip=active_clip,
+                patch_name=track_name,
+                mpe_enabled=mpe_enabled,
+            )
+            preset_bytes = build_vstpreset_bytes(
+                DELUGE_SYNTH_COMPONENT_CID,
+                state_xml.encode("utf-8"),
+            )
+            device_id = f"{track_id}_synth"
+            archive_path = f"plugins/{device_id}.vstpreset"
+            plugin_states.append(
+                PluginStateAssetPlan(
+                    device_id=device_id,
+                    track_id=track_id,
+                    archive_path=archive_path,
+                    class_id=DELUGE_SYNTH_COMPONENT_CID,
+                    state_xml=state_xml,
+                    preset_bytes=preset_bytes,
+                )
+            )
+            track_devices: tuple[DevicePlan, ...] = (
+                DevicePlan(
+                    device_id=device_id,
+                    device_type="vst3",
+                    device_name=DELUGE_SYNTH_NAME,
+                    device_role="instrument",
+                    enabled=True,
+                    params={
+                        "device_id": DELUGE_SYNTH_COMPONENT_CID,
+                        "device_vendor": DELUGE_SYNTH_VENDOR,
+                        "plugin_version": DELUGE_SYNTH_VERSION,
+                        "state_path": archive_path,
+                        "display_name": track_name,
+                    },
+                ),
+            )
+            notices.append(
+                ConversionNotice(
+                    code="DELUGE_VST_SYNTH_MAPPED",
+                    message=(
+                        f"Synth output {out.name!r} ({out.preset_folder}/{out.preset_name}) "
+                        f"mapped to {DELUGE_SYNTH_NAME} VST3 ({archive_path})"
+                    ),
+                    level="notice",
+                    context=track_id,
+                )
+            )
+            if out.osc1.osc_type in ("sample", "wavetable") or out.osc2.osc_type in (
+                "sample",
+                "wavetable",
+            ):
+                notices.append(
+                    ConversionNotice(
+                        code="DELUGE_VST_SAMPLE_OSC_UNSUPPORTED",
+                        message=(
+                            f"Synth output {out.name!r} uses sample/wavetable oscillator "
+                            f"(osc1={out.osc1.osc_type}, osc2={out.osc2.osc_type}); "
+                            f"{DELUGE_SYNTH_NAME} preserves metadata but renders silence for sample/wavetable oscillators"
+                        ),
+                        level="notice",
+                        context=track_id,
+                    )
+                )
+        else:
+            vol_lin = deluge_volume_to_linear(vol_curve.current_value) if vol_curve is not None else 0.8
+            pan_norm = deluge_pan_to_norm(pan_curve.current_value) if pan_curve is not None else 0.0
+            rev_lin = (
+                deluge_volume_to_linear(rev_curve.current_value)
+                if (rev_curve is not None and rev_curve.current_value > -2147483648)
+                else 0.0
+            )
+            has_reverb_send = (rev_lin > 0.0) or ("reverbAmount" in automated_or_diff_params)
+
+            delay_fb_active = delay_fb_curve is not None and delay_fb_curve.current_value > -2147483648
+            delay_rate_active = (
+                delay_rate_curve is not None and delay_rate_curve.current_value not in (0, -2147483648)
+            )
+            if delay_fb_active and delay_fb_curve is not None:
+                delay_lin = deluge_volume_to_linear(delay_fb_curve.current_value)
+            elif delay_rate_active and delay_rate_curve is not None:
+                delay_lin = deluge_volume_to_linear(delay_rate_curve.current_value)
+            else:
+                delay_lin = 0.0
+            has_delay_send = (
+                delay_lin > 0.0
+                or "delayFeedback" in automated_or_diff_params
+                or "delayRate" in automated_or_diff_params
+            )
+
+            if isinstance(out, SoundOutput):
+                notices.append(
+                    ConversionNotice(
+                        code="SILENT_SYNTH_TRACK",
+                        message=(
+                            f"Synth output {out.name!r} ({out.preset_folder}/{out.preset_name}) "
+                            f"has no portable DAWproject instrument; requires DAW synth or ALS Drift"
+                        ),
+                        level="notice",
+                        context=track_id,
+                    )
+                )
+            track_devices = _build_track_devices(
+                out,
+                track_id,
+                automated_or_diff_params=automated_or_diff_params,
+                notices=notices,
+            )
 
         is_cv = isinstance(out, CvOutput)
         if is_cv:
@@ -1359,18 +1625,6 @@ def build_song_plan(
                 ConversionNotice(
                     code="CV_TRACK_MUTED",
                     message=f"CV output {out.name!r} mapped to muted notes track {track_id}",
-                    level="notice",
-                    context=track_id,
-                )
-            )
-        if isinstance(out, SoundOutput):
-            notices.append(
-                ConversionNotice(
-                    code="SILENT_SYNTH_TRACK",
-                    message=(
-                        f"Synth output {out.name!r} ({out.preset_folder}/{out.preset_name}) "
-                        f"has no portable DAWproject instrument; requires DAW synth or ALS Drift"
-                    ),
                     level="notice",
                     context=track_id,
                 )
@@ -1414,12 +1668,7 @@ def build_song_plan(
                 active_params={k: v.current_value for k, v in out.active_params.items()},
                 arpeggiator=out.arpeggiator,
                 kit_drums=kit_drums,
-                devices=_build_track_devices(
-                    out,
-                    track_id,
-                    automated_or_diff_params=automated_or_diff_params,
-                    notices=notices,
-                ),
+                devices=track_devices,
                 session_clips=out_session_clips,
                 arrangement_only_clips=out_arr_only_clips,
                 synth_mode=out.mode if isinstance(out, SoundOutput) else "subtractive",
@@ -1481,6 +1730,11 @@ def build_song_plan(
             output=out,
             arrangement_instances=t_insts,
             ppq=song.ppq,
+            is_deluge_vst_track=(
+                eff_synth_plugin == "deluge-vst" and isinstance(out, SoundOutput)
+            ),
+            notices=notices,
+            reported_unmapped_keys=reported_deluge_vst_unmapped,
         )
         if t.track_type == "kit":
             children = _build_kit_child_track_plans(
@@ -1609,12 +1863,14 @@ def build_song_plan(
         arranger_loop_start_beats=ticks_to_beats(song.arranger_loop_start_ticks, song.ppq),
         arranger_loop_end_beats=ticks_to_beats(song.arranger_loop_end_ticks, song.ppq),
         kit_mode=eff_kit_mode,
+        synth_plugin=eff_synth_plugin,
         bundle_audio=eff_bundle_audio,
         tracks=tuple(final_tracks),
         scenes=scenes,
         arrangement_clips=arr_instances,
         markers=markers,
         samples=tuple(sample_registry.values()),
+        plugin_states=tuple(plugin_states),
         devices=tuple(song_devices),
         return_tracks=tuple(return_tracks),
         notices=tuple(notices),

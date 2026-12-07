@@ -17,6 +17,7 @@ from deluge2daw.semantics.ir_plan import (
     MpePointPlan,
     NoteClipPlan,
     NotePlan,
+    PluginStateAssetPlan,
     SampleAssetPlan,
     ScenePlan,
     SongPlan,
@@ -24,6 +25,7 @@ from deluge2daw.semantics.ir_plan import (
 )
 from deluge2daw.semantics.policy import (
     VALID_KIT_MODES,
+    VALID_SYNTH_PLUGINS,
     SemanticPolicy,
     apply_probability,
     apply_probability_to_clip,
@@ -93,6 +95,7 @@ __all__ = [
     "DEFAULT_SECTION_COLOURS",
     "MAX_UNROLL_BARS_DEFAULT",
     "VALID_KIT_MODES",
+    "VALID_SYNTH_PLUGINS",
     "WHITE_CLIP_COLOUR_HEX",
     "ArrangerClipPlan",
     "AudioClipPlan",
@@ -107,6 +110,7 @@ __all__ = [
     "MpePointPlan",
     "NoteClipPlan",
     "NotePlan",
+    "PluginStateAssetPlan",
     "SampleAssetPlan",
     "ScenePlan",
     "SemanticPolicy",

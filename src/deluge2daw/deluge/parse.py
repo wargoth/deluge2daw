@@ -782,6 +782,7 @@ def _parse_output_element(elem: ET.Element, output_index: int) -> OutputTrack | 
             lfo3=_parse_lfo(elem.find("lfo3"), 3),
             lfo4=_parse_lfo(elem.find("lfo4"), 4),
             unison=_parse_unison(elem.find("unison")),
+            raw_sound_xml=ET.tostring(elem, encoding="unicode"),
         )
 
     if tag == "kit":
@@ -1112,7 +1113,12 @@ def _parse_clip_element(
                 )
 
     expr_data = _parse_clip_expression_data(elem, monophonic=True, max_pos_ticks=length_ticks)
-    arp = _parse_arpeggiator(elem.find("arpeggiator"))
+    arp_elem = elem.find("arpeggiator")
+    arp = _parse_arpeggiator(arp_elem)
+    raw_sound_params_xml = (
+        ET.tostring(sound_params_elem, encoding="unicode") if sound_params_elem is not None else ""
+    )
+    raw_arpeggiator_xml = ET.tostring(arp_elem, encoding="unicode") if arp_elem is not None else ""
     merged_params = dict(sound_params) if sound_params else dict(kit_params)
 
     return InstrumentClip(
@@ -1150,6 +1156,8 @@ def _parse_clip_element(
         bend_range=get_int(elem, "bendRange", 2),
         bend_range_mpe=get_int(elem, "bendRangeMPE", 48),
         note_rows=tuple(note_rows),
+        raw_sound_params_xml=raw_sound_params_xml,
+        raw_arpeggiator_xml=raw_arpeggiator_xml,
     )
 
 

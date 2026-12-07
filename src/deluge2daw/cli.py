@@ -13,7 +13,11 @@ from deluge2daw.dawproject.package import write_dawproject
 from deluge2daw.dawproject.validate import validate_dawproject_zip
 from deluge2daw.deluge.parse import parse_song_file
 from deluge2daw.report import default_report_path, write_conversion_report
-from deluge2daw.semantics.policy import VALID_KIT_MODES, SemanticPolicy
+from deluge2daw.semantics.policy import (
+    VALID_KIT_MODES,
+    VALID_SYNTH_PLUGINS,
+    SemanticPolicy,
+)
 from deluge2daw.semantics.transform import build_song_plan
 from deluge2daw.semantics.unroll import MAX_UNROLL_BARS_DEFAULT
 
@@ -75,6 +79,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=VALID_KIT_MODES,
         default="both",
         help="Kit track representation mode (default: both).",
+    )
+    parser.add_argument(
+        "--synth-plugin",
+        dest="synth_plugin",
+        choices=VALID_SYNTH_PLUGINS,
+        default="deluge-vst",
+        help=(
+            "Synth instrument mapping mode: 'deluge-vst' embeds DelugeSynth VST3 presets "
+            "(default), or 'none' for silent notes tracks with DAWproject EQ/Comp/sends."
+        ),
     )
     parser.add_argument(
         "--prob-mode",
@@ -223,6 +237,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         seed=args.prob_seed,
         fill_mode=args.fill_mode,
         kit_mode=args.kit_mode,
+        synth_plugin=args.synth_plugin,
         bundle_audio=bool(args.bundle_audio),
         max_unroll_bars=args.max_unroll_bars,
     )
@@ -234,6 +249,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             sd_root=sd_root,
             title=song_path.stem,
             kit_mode=args.kit_mode,
+            synth_plugin=args.synth_plugin,
             bundle_audio=bool(args.bundle_audio),
         )
         write_dawproject(

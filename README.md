@@ -31,6 +31,7 @@ python3 -m deluge2daw path/to/SONG.XML -o path/to/output.dawproject
 | `--format {dawproject}` | `dawproject` | Select the output format. The `.als` backend is planned next. |
 | `--sd-root <DIR>` | Auto-detected | Set the Deluge SD root directory. If `SONG.XML` is in `SONGS/`, the parent of `SONGS/` is the default. |
 | `--kit-mode {both,group-audio,group-notes}` | `both` | Select the kit structure: audio child tracks, a MIDI notes child track, or both. |
+| `--synth-plugin {deluge-vst,none}` | `deluge-vst` | Map synth tracks to `DelugeSynth` VST3 with embedded `.vstpreset` files, or `none` for silent notes tracks with DAWproject EQ/Comp/sends. |
 | `--prob-mode {keep,seed}` | `keep` | Keep probabilistic notes at 100% or expand 8 bars with a deterministic PRNG seed. |
 | `--prob-seed <INT>` | `0` | Set the integer seed for `--prob-mode seed`. |
 | `--fill-mode {companion-clip,fill-scene,omit}` | `companion-clip` | Emit disabled companion clips, add a `[FILL]` scene, or omit `FILL` notes. |
@@ -44,7 +45,7 @@ python3 -m deluge2daw path/to/SONG.XML -o path/to/output.dawproject
 ## 3. Mapping Summary
 
 - **Session and Arrangement**: Deluge sections become Clip Launcher scenes (`<Scenes>`). Arranger instances become timeline clips (`<Arrangement>`).
-- **Synths (`SoundOutput`)**: DAWproject 1.0 has no portable synthesizer device. Synth tracks become `notes` tracks, and `conversion-report.md` lists the oscillator, filter, ADSR, and arpeggiator values.
+- **Synths (`SoundOutput`)**: By default (`--synth-plugin deluge-vst`), synth tracks attach a `DelugeSynth` `<Vst3Plugin>` instrument with an embedded `plugins/<id>.vstpreset` state file and neutral channel mixer/FX (avoiding double-processing). Use `--synth-plugin none` for silent `notes` tracks with DAWproject EQ/Comp/sends. `conversion-report.md` lists the oscillator, filter, ADSR, and arpeggiator values.
 - **Kits (`KitOutput`)**: In `both` mode, a group track holds one audio child track per sample drum and one muted `notes` child track (`key = 36 + drumIndex`). Overlapping hits on `polyphonic="choke"` drums are truncated.
 - **Audio Clips (`AudioOutput`)**: Audio clips use `<Warps>` in beats mapped to sample time in seconds. AIFF files are converted to WAV, and reversed clips render a reversed WAV file.
 - **Devices and Sends**: Non-neutral EQ and filters map to `<Equalizer>`. Non-neutral compressor settings map to `<Compressor>`. Non-neutral reverb and delay sends route to effect return tracks.

@@ -312,6 +312,18 @@ class DevicePlan:
 
 
 @dataclass(frozen=True)
+class PluginStateAssetPlan:
+    """Embedded VST3 plugin preset state payload bundled inside a `.dawproject` archive."""
+
+    device_id: str
+    track_id: str
+    archive_path: str
+    class_id: str
+    state_xml: str
+    preset_bytes: bytes
+
+
+@dataclass(frozen=True)
 class TrackPlan:
     """Target-neutral track specification in `SongPlan`."""
 
@@ -380,12 +392,14 @@ class SongPlan:
     arranger_loop_start_beats: float = 0.0
     arranger_loop_end_beats: float = 0.0
     kit_mode: str = "both"
+    synth_plugin: str = "deluge-vst"
     bundle_audio: bool = True
     tracks: tuple[TrackPlan, ...] = ()
     scenes: tuple[ScenePlan, ...] = ()
     arrangement_clips: tuple[ArrangerClipPlan, ...] = ()
     markers: tuple[MarkerPlan, ...] = ()
     samples: tuple[SampleAssetPlan, ...] = ()
+    plugin_states: tuple[PluginStateAssetPlan, ...] = ()
     devices: tuple[DevicePlan, ...] = ()
     return_tracks: tuple[TrackPlan, ...] = ()
     notices: tuple[ConversionNotice, ...] = ()

@@ -135,7 +135,7 @@ class ReadEqBand:
 
 @dataclass(frozen=True)
 class ReadDevice:
-    """Device (`<Equalizer>`, `<Compressor>`, etc.) read from `<Channel><Devices>`."""
+    """Device (`<Vst3Plugin>`, `<Equalizer>`, `<Compressor>`, etc.) read from `<Channel><Devices>`."""
 
     id: str
     device_tag: str
@@ -151,6 +151,12 @@ class ReadDevice:
     release_sec: float = 0.0
     threshold_db: float = 0.0
     threshold_id: str = ""
+    name: str = ""
+    device_id: str = ""
+    device_vendor: str = ""
+    plugin_version: str = ""
+    state_path: str = ""
+    state_external: bool = False
 
 
 @dataclass(frozen=True)
@@ -427,6 +433,7 @@ def _parse_device_element(dev_el: ET.Element) -> ReadDevice:
     rat_el = dev_el.find("Ratio")
     rel_el = dev_el.find("Release")
     thr_el = dev_el.find("Threshold")
+    state_el = dev_el.find("State")
 
     return ReadDevice(
         id=dev_el.attrib.get("id", ""),
@@ -445,6 +452,16 @@ def _parse_device_element(dev_el: ET.Element) -> ReadDevice:
         release_sec=float(rel_el.attrib.get("value", "0")) if rel_el is not None else 0.0,
         threshold_db=float(thr_el.attrib.get("value", "0")) if thr_el is not None else 0.0,
         threshold_id=thr_el.attrib.get("id", "") if thr_el is not None else "",
+        name=dev_el.attrib.get("name", ""),
+        device_id=dev_el.attrib.get("deviceID", ""),
+        device_vendor=dev_el.attrib.get("deviceVendor", ""),
+        plugin_version=dev_el.attrib.get("pluginVersion", ""),
+        state_path=state_el.attrib.get("path", "") if state_el is not None else "",
+        state_external=(
+            _parse_bool(state_el.attrib.get("external"), default=False)
+            if state_el is not None
+            else False
+        ),
     )
 
 
@@ -901,10 +918,27 @@ def assert_song_plan_roundtrip(
         assert abs(r_trk.volume_linear - p_trk.volume_linear) <= 1e-6
         assert abs(r_trk.pan_norm - p_trk.pan_norm) <= 1e-6
 
-        # Verify audioFX devices (<Equalizer>, <Compressor>) on track channel
+        # Verify instrument & audioFX devices (<Vst3Plugin>, <Equalizer>, <Compressor>) on track channel
         r_devs_by_tag = {d.device_tag: d for d in r_trk.devices}
         for p_dev in p_trk.devices:
-            if p_dev.device_type == "equalizer":
+            if p_dev.device_type == "vst3":
+                assert "Vst3Plugin" in r_devs_by_tag
+                r_vst = r_devs_by_tag["Vst3Plugin"]
+                assert r_vst.device_name == p_dev.device_name
+                assert r_vst.device_role == p_dev.device_role
+                assert r_vst.enabled == p_dev.enabled
+                exp_display_name = str(p_dev.params.get("display_name", ""))
+                if exp_display_name:
+                    assert r_vst.name == exp_display_name
+                assert r_vst.device_id == str(p_dev.params.get("device_id", ""))
+                assert r_vst.device_vendor == str(p_dev.params.get("device_vendor", ""))
+                assert r_vst.plugin_version == str(p_dev.params.get("plugin_version", ""))
+                exp_state_path = str(p_dev.params.get("state_path", ""))
+                assert r_vst.state_path == exp_state_path
+                assert r_vst.state_external == bool(p_dev.params.get("state_external", False))
+                if exp_state_path and not r_vst.state_external and read_proj.archive_entries:
+                    assert exp_state_path in read_proj.archive_entries
+            elif p_dev.device_type == "equalizer":
                 assert "Equalizer" in r_devs_by_tag
                 r_eq = r_devs_by_tag["Equalizer"]
                 assert r_eq.device_name == p_dev.device_name

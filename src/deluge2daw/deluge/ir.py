@@ -467,6 +467,7 @@ class SoundOutput(OutputTrack):
     lfo3: LfoSpec | None = None
     lfo4: LfoSpec | None = None
     unison: UnisonSpec | None = None
+    raw_sound_xml: str = field(default="", compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -584,6 +585,8 @@ class InstrumentClip(SessionClip):
     bend_range: int = 2
     bend_range_mpe: int = 48
     note_rows: tuple[NoteRow, ...] = ()
+    raw_sound_params_xml: str = field(default="", compare=False, repr=False)
+    raw_arpeggiator_xml: str = field(default="", compare=False, repr=False)
 
 
 @dataclass(frozen=True)

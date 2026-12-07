@@ -704,6 +704,7 @@ def test_ws61_arg_parser_defaults() -> None:
     assert parsed.format == "dawproject"
     assert parsed.sd_root is None
     assert parsed.kit_mode == "both"
+    assert parsed.synth_plugin == "deluge-vst"
     assert parsed.prob_mode == "keep"
     assert parsed.prob_seed == 0
     assert parsed.fill_mode == "companion-clip"
@@ -713,6 +714,67 @@ def test_ws61_arg_parser_defaults() -> None:
     assert parsed.no_report is False
     assert parsed.strict is False
     assert parsed.validate is False
+
+
+def test_ws61_cli_synth_plugin_modes(tmp_path: Path) -> None:
+    """Verify --synth-plugin {deluge-vst,none} via CLI produces expected <Vst3Plugin>/preset vs legacy track."""
+    xml_path = SYNTHETIC_DIR / "09_synth_multi_clip_params_and_mpe.xml"
+    out_vst = tmp_path / "synth_vst.dawproject"
+    out_none = tmp_path / "synth_none.dawproject"
+
+    assert (
+        main(
+            [
+                str(xml_path),
+                "-o",
+                str(out_vst),
+                "--synth-plugin",
+                "deluge-vst",
+                "--validate",
+            ]
+        )
+        == 0
+    )
+    validate_dawproject_zip(out_vst)
+    with zipfile.ZipFile(out_vst, "r") as zf:
+        names = zf.namelist()
+        assert "plugins/t0_synth.vstpreset" in names
+        proj_root = ET.fromstring(zf.read("project.xml"))
+        vst_el = proj_root.find("./Structure/Track[@id='t0']/Channel/Devices/Vst3Plugin")
+        assert vst_el is not None
+        assert vst_el.attrib.get("deviceName") == "DelugeSynth"
+        state_el = vst_el.find("State")
+        assert state_el is not None
+        assert state_el.attrib.get("path") == "plugins/t0_synth.vstpreset"
+        assert state_el.attrib.get("external") == "false"
+
+    rep_vst = default_report_path(out_vst).read_text(encoding="utf-8")
+    assert "synth_plugin=deluge-vst" in rep_vst
+    assert "DELUGE_VST_SYNTH_MAPPED" in rep_vst
+
+    assert (
+        main(
+            [
+                str(xml_path),
+                "-o",
+                str(out_none),
+                "--synth-plugin",
+                "none",
+                "--validate",
+            ]
+        )
+        == 0
+    )
+    validate_dawproject_zip(out_none)
+    with zipfile.ZipFile(out_none, "r") as zf:
+        assert not any(name.startswith("plugins/") for name in zf.namelist())
+        proj_root = ET.fromstring(zf.read("project.xml"))
+        assert proj_root.find("./Structure/Track[@id='t0']/Channel/Devices/Vst3Plugin") is None
+        assert proj_root.find("./Structure/Track[@id='t0']/Channel/Devices/Equalizer") is not None
+
+    rep_none = default_report_path(out_none).read_text(encoding="utf-8")
+    assert "synth_plugin=none" in rep_none
+    assert "SILENT_SYNTH_TRACK" in rep_none
 
 
 def test_ws62_interop_harness_files_and_runner() -> None:

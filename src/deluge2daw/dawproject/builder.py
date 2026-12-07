@@ -868,16 +868,80 @@ def _build_compressor_element(
     return comp_el
 
 
+def _build_vst3_plugin_element(
+    dev: DevicePlan,
+    owner_key: str,
+    ids: IdAllocator,
+) -> ET.Element:
+    """Build a `<Vst3Plugin>` element in strict `Project.xsd` (`device` -> `plugin` -> `vst3Plugin`) sequence."""
+    dev_id = ids.get_or_allocate(
+        "device",
+        f"{owner_key}:vst3",
+        candidate=dev.device_id or f"{owner_key}_synth",
+        kind="device",
+    )
+    attrs: dict[str, str] = {
+        "id": dev_id,
+        "deviceName": dev.device_name or "DelugeSynth",
+        "deviceRole": dev.device_role or "instrument",
+        "loaded": "true",
+    }
+    display_name = dev.params.get("display_name")
+    if display_name:
+        attrs["name"] = str(display_name)
+    device_vendor = dev.params.get("device_vendor")
+    if device_vendor:
+        attrs["deviceVendor"] = str(device_vendor)
+    device_id = dev.params.get("device_id")
+    if device_id:
+        attrs["deviceID"] = str(device_id)
+    plugin_version = dev.params.get("plugin_version")
+    if plugin_version:
+        attrs["pluginVersion"] = str(plugin_version)
+
+    vst_el = ET.Element("Vst3Plugin", attrs)
+
+    # Project.xsd device sequence: Parameters (omitted), Enabled, State
+    en_id = ids.param_id(owner_key, "vst3_enabled", candidate=f"{dev_id}_enabled")
+    ET.SubElement(
+        vst_el,
+        "Enabled",
+        {
+            "id": en_id,
+            "value": "true" if dev.enabled else "false",
+        },
+    )
+    state_path = dev.params.get("state_path")
+    if state_path:
+        state_external = bool(dev.params.get("state_external", False))
+        ET.SubElement(
+            vst_el,
+            "State",
+            {
+                "path": str(state_path),
+                "external": "true" if state_external else "false",
+            },
+        )
+    return vst_el
+
+
 def _append_channel_devices(
     ch_el: ET.Element,
     devices: tuple[DevicePlan, ...],
     owner_key: str,
     ids: IdAllocator,
 ) -> None:
-    """Append `<Devices>` containing `<Equalizer>` and/or `<Compressor>` if present."""
+    """Append `<Devices>` emitting `vst3` instruments first, then `equalizer`, then `compressor`."""
+    ordered = (
+        *(d for d in devices if d.device_type == "vst3"),
+        *(d for d in devices if d.device_type == "equalizer"),
+        *(d for d in devices if d.device_type == "compressor"),
+    )
     dev_elements: list[ET.Element] = []
-    for dev in devices:
-        if dev.device_type == "equalizer":
+    for dev in ordered:
+        if dev.device_type == "vst3":
+            dev_elements.append(_build_vst3_plugin_element(dev, owner_key, ids))
+        elif dev.device_type == "equalizer":
             dev_elements.append(_build_equalizer_element(dev, owner_key, ids))
         elif dev.device_type == "compressor":
             dev_elements.append(_build_compressor_element(dev, owner_key, ids))
@@ -1029,6 +1093,8 @@ def _collect_track_referenced_params(track: TrackPlan, plan: SongPlan) -> set[st
 def _effective_track_devices(track: TrackPlan, referenced_params: set[str]) -> tuple[DevicePlan, ...]:
     """Return `track.devices` plus any auto-required Equalizer/Compressor for referenced automation targets."""
     devs = list(track.devices)
+    if any(d.device_type == "vst3" for d in devs):
+        return tuple(devs)
     if (referenced_params & _EQ_PARAM_NAMES) and not any(d.device_type == "equalizer" for d in devs):
         devs.append(
             DevicePlan(
@@ -1427,14 +1493,15 @@ def build_project_element(
     for trk in plan.tracks:
         t_refs = ref_params_by_track[trk.track_id]
         eff_devs = _effective_track_devices(trk, t_refs)
+        has_vst3 = any(d.device_type == "vst3" for d in eff_devs)
         trk_sends: list[tuple[str, str, float]] = []
-        if "reverb_return" in return_track_ids and (
+        if not has_vst3 and "reverb_return" in return_track_ids and (
             trk.has_reverb_send or trk.reverb_send_linear > 0.0 or "reverbAmount" in t_refs
         ):
             trk_sends.append(
                 ("reverb", alloc.channel_id("reverb_return"), trk.reverb_send_linear)
             )
-        if "delay_return" in return_track_ids and (
+        if not has_vst3 and "delay_return" in return_track_ids and (
             trk.has_delay_send or trk.delay_send_linear > 0.0 or "delayFeedback" in t_refs
         ):
             trk_sends.append(

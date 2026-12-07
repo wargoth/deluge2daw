@@ -20,7 +20,6 @@ from deluge2daw.dawproject import (
     build_project_xml,
     format_bundled_audio_path,
     is_valid_xs_id,
-    package_dawproject_bytes,
     read_dawproject,
     sanitize_xs_id,
     serialize_xml_element,
@@ -360,7 +359,7 @@ def test_ws35_all_real_fixtures_xsd_and_roundtrip(filename: str) -> None:
     validate_project_xml(proj_xml)
     validate_metadata_xml(meta_xml)
 
-    zip_bytes = package_dawproject_bytes(proj_xml, meta_xml)
+    zip_bytes = build_dawproject_bytes(plan)
     read_proj = read_dawproject(zip_bytes)
     assert read_proj.title == filename
     assert_song_plan_roundtrip(plan, read_proj, beat_tol=1e-6, vel_tol=1.0 / 127.0)

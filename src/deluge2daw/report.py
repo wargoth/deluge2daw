@@ -95,6 +95,8 @@ def _format_scale_summary(
 
 def _format_dawproject_structure(track: TrackPlan, kit_mode: str) -> str:
     if track.track_type == "sound":
+        if any(d.device_type == "vst3" for d in track.devices):
+            return "Track[contentType=notes] / Channel[role=regular] (DelugeSynth VST3)"
         return "Track[contentType=notes] / Channel[role=regular] (silent notes track)"
     if track.track_type == "kit":
         audio_children = sum(1 for c in track.child_tracks if c.content_type == "audio")
@@ -133,6 +135,12 @@ def _format_track_devices(track: TrackPlan) -> str:
             parts.append(f"Equalizer{band_suffix}")
         elif dev.device_type == "compressor":
             parts.append("Compressor")
+        elif dev.device_type == "vst3":
+            state_path = dev.params.get("state_path", "")
+            if state_path:
+                parts.append(f"{dev.device_name or 'VST3'} (VST3, {state_path})")
+            else:
+                parts.append(f"{dev.device_name or 'VST3'} (VST3)")
         elif dev.device_type == "arpeggiator":
             mode = dev.params.get("mode", "on")
             parts.append(f"Arpeggiator ({mode}, note-only ref)")
@@ -264,6 +272,8 @@ def _format_arp_summary(arp: ArpSpec | None) -> str:
 def categorize_notice(notice: ConversionNotice) -> str:
     """Assign a `ConversionNotice` to one of the 5 report notice categories."""
     code = (notice.code or "").upper()
+    if code in ("DELUGE_VST_SYNTH_MAPPED", "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED"):
+        return "Approximations & Instrument Mapping"
     if "SAMPLE" in code or "AUDIO" in code:
         return "Missing Samples & Audio"
     if (
@@ -344,6 +354,7 @@ def render_conversion_report(
     lines.append(
         f"| **Kit Mode / Audio Bundling** | `kit_mode={plan.kit_mode}`, `bundle_audio={plan.bundle_audio}` |"
     )
+    lines.append(f"| **Synth Plugin** | `synth_plugin={plan.synth_plugin}` |")
     lines.append("")
 
     # ------------------------------------------------------------------
@@ -539,11 +550,19 @@ def render_conversion_report(
     # ------------------------------------------------------------------
     lines.append("## 4. Synth / Sound Patch Reference")
     lines.append("")
-    lines.append(
-        "DAWproject 1.0 has no built-in synthesizer or sampler instrument schema. "
-        "`SoundOutput` tracks and `SynthDrum` rows are emitted as `notes` tracks; "
-        "use the patch parameters below when loading a native Bitwig/DAW synth or drum device:"
-    )
+    if plan.synth_plugin == "deluge-vst":
+        lines.append(
+            "DAWproject 1.0 has no built-in synthesizer or sampler instrument schema; "
+            '`SoundOutput` tracks map to `DelugeSynth` VST3 instrument instances (`plugins/*.vstpreset`) '
+            'when `synth_plugin="deluge-vst"`, while `SynthDrum` rows in kits remain `notes`-only tracks. '
+            "Patch parameters are summarized below for reference:"
+        )
+    else:
+        lines.append(
+            "DAWproject 1.0 has no built-in synthesizer or sampler instrument schema. "
+            "`SoundOutput` tracks and `SynthDrum` rows are emitted as `notes` tracks; "
+            "use the patch parameters below when loading a native Bitwig/DAW synth or drum device:"
+        )
     lines.append("")
 
     # Build optional lookup from DelugeSong if provided

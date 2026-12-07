@@ -23,6 +23,7 @@ from deluge2daw.dawproject import (
 from deluge2daw.dawproject.validate import _import_xmlschema
 from deluge2daw.deluge import parse_song_file, parse_song_xml
 from deluge2daw.semantics import (
+    SemanticPolicy,
     build_song_plan,
     deluge_comp_attack_to_sec,
     deluge_comp_ratio,
@@ -72,7 +73,7 @@ def test_ws51_parameter_scaling_formulas_hz_db_q_and_semitones() -> None:
 def test_ws51_neutral_track_emits_no_devices() -> None:
     """Verify a neutral track (no active EQ/filter/compressor) emits no <Devices> element."""
     song = parse_song_file(SYNTHETIC_DIR / "02_notedata_lift_22hex.xml")
-    plan = build_song_plan(song)
+    plan = build_song_plan(song, policy=SemanticPolicy(synth_plugin="none"))
     assert len(plan.tracks[0].devices) == 0
 
     proj_el, _ = build_project_element(plan)
@@ -114,7 +115,7 @@ def test_ws51_equalizer_four_bands_sequence_order_and_xsd() -> None:
     </sessionClips>
 </song>"""
     song = parse_song_xml(xml)
-    plan = build_song_plan(song, title="EQ Test")
+    plan = build_song_plan(song, policy=SemanticPolicy(synth_plugin="none"), title="EQ Test")
 
     proj_el, alloc = build_project_element(plan)
     proj_xml = serialize_xml_element(proj_el)
@@ -218,7 +219,9 @@ def test_ws52_compressor_element_sequence_and_negative_xsd_mutations() -> None:
     </sessionClips>
 </song>"""
     song = parse_song_xml(xml)
-    plan = build_song_plan(song, title="Compressor Test")
+    plan = build_song_plan(
+        song, policy=SemanticPolicy(synth_plugin="none"), title="Compressor Test"
+    )
 
     assert any(n.code == "SIDECHAIN_ROUTING_UNSUPPORTED" for n in plan.notices)
     proj_el, _ = build_project_element(plan)
@@ -324,7 +327,9 @@ def test_ws52_reverb_and_delay_return_tracks_and_sends_sequence() -> None:
     </sessionClips>
 </song>"""
     song = parse_song_xml(xml)
-    plan = build_song_plan(song, title="Reverb Delay Sends")
+    plan = build_song_plan(
+        song, policy=SemanticPolicy(synth_plugin="none"), title="Reverb Delay Sends"
+    )
 
     assert len(plan.return_tracks) == 2
     assert [rt.name for rt in plan.return_tracks] == ["Reverb Return", "Delay Return"]
@@ -453,7 +458,12 @@ def test_ws53_parameter_automation_hold_vs_linear_and_unmapped_notices() -> None
     </sessionClips>
 </song>"""
     song = parse_song_xml(xml)
-    plan = build_song_plan(song, sd_root=SD_ROOT_DIR, title="Automation Test")
+    plan = build_song_plan(
+        song,
+        policy=SemanticPolicy(synth_plugin="none"),
+        sd_root=SD_ROOT_DIR,
+        title="Automation Test",
+    )
 
     # Verify structured notices for unmappable synth parameters with parameter name and point count
     unmapped_notices = [n for n in plan.notices if n.code == "UNMAPPED_AUTOMATION_PARAM"]
@@ -527,7 +537,9 @@ def test_ws53_parameter_automation_hold_vs_linear_and_unmapped_notices() -> None
 def test_ws5_synthetic_fixture_09_equalizer_and_multi_clip_arrangement_automation() -> None:
     """Verify synthetic fixture 09 attaches <Equalizer> and emits arrangement <Points> for multi-clip param diffs."""
     song = parse_song_file(SYNTHETIC_DIR / "09_synth_multi_clip_params_and_mpe.xml")
-    plan = build_song_plan(song, title="Fixture 09 WS5")
+    plan = build_song_plan(
+        song, policy=SemanticPolicy(synth_plugin="none"), title="Fixture 09 WS5"
+    )
 
     proj_xml = build_project_xml(plan)
     meta_xml = build_metadata_xml(plan)
@@ -570,7 +582,9 @@ def test_ws5_synthetic_fixture_09_equalizer_and_multi_clip_arrangement_automatio
 def test_ws5_real_fixture_modulation_song_devices_sends_and_roundtrip(tmp_path: Path) -> None:
     """Verify MODULATION_SONG.xml maps Equalizers, Compressor (sidechain), Reverb & Delay returns/sends, and passes XSD."""
     song = parse_song_file(REAL_DIR / "MODULATION_SONG.xml")
-    plan = build_song_plan(song, title="MODULATION_SONG")
+    plan = build_song_plan(
+        song, policy=SemanticPolicy(synth_plugin="none"), title="MODULATION_SONG"
+    )
 
     out_zip = write_dawproject(plan, tmp_path / "MODULATION_SONG.dawproject")
     validate_dawproject_zip(out_zip)

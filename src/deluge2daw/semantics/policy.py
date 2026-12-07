@@ -19,6 +19,7 @@ from deluge2daw.semantics.unroll import MAX_UNROLL_BARS_DEFAULT
 K = TypeVar("K", int, str)
 
 VALID_KIT_MODES = ("both", "group-audio", "group-notes")
+VALID_SYNTH_PLUGINS: tuple[str, ...] = ("deluge-vst", "none")
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class SemanticPolicy:
     seed_bars: int = 8  # 32.0 beats in 4/4 when expanding probabilistic loops
     fill_mode: str = "companion-clip"  # "companion-clip" | "fill-scene" ("scene") | "omit"
     kit_mode: str = "both"  # "both" | "group-audio" | "group-notes"
+    synth_plugin: str = "deluge-vst"  # "deluge-vst" | "none"
     bundle_audio: bool = True
     max_unroll_bars: int = MAX_UNROLL_BARS_DEFAULT
     choke_truncate_enabled: bool = True
@@ -47,6 +49,11 @@ class SemanticPolicy:
         if km not in VALID_KIT_MODES:
             raise ValueError(
                 f"Unsupported kit_mode {self.kit_mode!r}; expected one of {VALID_KIT_MODES}"
+            )
+        sp = (self.synth_plugin or "deluge-vst").strip().lower()
+        if sp not in VALID_SYNTH_PLUGINS:
+            raise ValueError(
+                f"Unsupported synth_plugin {self.synth_plugin!r}; expected one of {VALID_SYNTH_PLUGINS}"
             )
 
 
