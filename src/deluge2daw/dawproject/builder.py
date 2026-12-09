@@ -222,6 +222,22 @@ def _build_clip_envelope_points_elements(
                 },
             )
             ET.SubElement(pts_el, "Target", {"expression": "transpose"})
+        elif env.target_kind == "vst3_param":
+            if ids is None or not owner_key:
+                raise KeyError(
+                    f"Cannot resolve vst3_param {env.param_name!r} without IdAllocator and owner_key"
+                )
+            param_id = ids.resolve_target(
+                "parameter", f"{owner_key}:{env.param_name}", expected_kind="parameter"
+            )
+            pts_el = ET.Element(
+                "Points",
+                {
+                    "timeUnit": "beats",
+                    "unit": env.unit or "normalized",
+                },
+            )
+            ET.SubElement(pts_el, "Target", {"parameter": param_id})
         elif env.target_kind == "param":
             resolved = _resolve_envelope_param_id(env, ids, owner_key)
             if resolved is None:
@@ -901,7 +917,30 @@ def _build_vst3_plugin_element(
 
     vst_el = ET.Element("Vst3Plugin", attrs)
 
-    # Project.xsd device sequence: Parameters (omitted), Enabled, State
+    # Project.xsd device sequence: Parameters (omitted when empty), Enabled, State
+    if dev.vst3_parameters:
+        params_el = ET.SubElement(vst_el, "Parameters")
+        for vp in dev.vst3_parameters:
+            pid = ids.param_id(
+                owner_key,
+                vp.param_key,
+                unit=vp.unit,
+                candidate=f"{dev_id}_p_{vp.apvts_id}",
+            )
+            ET.SubElement(
+                params_el,
+                "RealParameter",
+                {
+                    "id": pid,
+                    "parameterID": str(int(vp.vst3_param_id)),
+                    "name": vp.name,
+                    "unit": vp.unit,
+                    "min": fmt_float(vp.min_value),
+                    "max": fmt_float(vp.max_value),
+                    "value": fmt_float(vp.value),
+                },
+            )
+
     en_id = ids.param_id(owner_key, f"{dev_id}_enabled", candidate=f"{dev_id}_enabled")
     ET.SubElement(
         vst_el,

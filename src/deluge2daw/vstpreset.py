@@ -28,6 +28,14 @@ _CID_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
 _CHUNK_ID_RE = re.compile(r"^[A-Za-z0-9]{4}$")
 
 
+def juce_vst3_param_id(apvts_id: str) -> int:
+    """Exact port of JUCE 8 `VST3ClientExtensions::convertJuceParameterId(id, true)`."""
+    h = 0
+    for ch in apvts_id:
+        h = (31 * h + ord(ch)) & 0xFFFFFFFF
+    return h & 0x7FFFFFFF
+
+
 @dataclass(frozen=True)
 class VstPreset:
     """Parsed Steinberg `.vstpreset` binary container."""

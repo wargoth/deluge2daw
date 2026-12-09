@@ -16,7 +16,7 @@ Use this procedure to verify generated `.dawproject` archives in Bitwig Studio, 
 2. Open each `.dawproject` file in Bitwig Studio 5.0.9 or newer.
 3. Compare the loaded project with the generated `<stem>.conversion-report.md` file.
 
-## 2. Milestone Gates (M1 - M5)
+## 2. Milestone Gates (M1 - M7)
 
 | Gate | Fixture | Check | Expected Result | Status |
 |---|---|---|---|---|
@@ -26,6 +26,7 @@ Use this procedure to verify generated `.dawproject` archives in Bitwig Studio, 
 | **M4** | All 10 synthetic + 10 real fixtures | CLI flags and `conversion-report.md` | Every fixture converts with `--validate`. Report lists synth patch parameters and categorized notices. | Automated M4 test suite passing |
 | **M5** | `MODULATION_SONG.xml`, `09_synth_multi_clip_params_and_mpe.xml` | `DelugeSynth` VST3 auto-loading & audio playback in Bitwig Studio | With `DelugeSynth.vst3` installed, Bitwig loads `DelugeSynth` on each synth track with the converted patch name and settings, plays audio without duplicate EQ/Comp/Reverb/Delay devices, and receives MPE on fixture 09. | Automated XSD + round-trip + `.vstpreset` codec verified; ready for manual Bitwig UI check |
 | **M6** | `MODULATION_SONG.xml`, `Test 2.XML`, `Doot.XML` | `DelugeFX` VST3 auto-loading on Audio, Kit submix, and Master tracks in Bitwig Studio | With `DelugeFX.vst3` installed, Bitwig loads `DelugeFX` (`deviceRole="audioFX"`) on non-neutral Audio tracks, Kit group submix buses, and Master (e.g. `MODULATION_SONG.xml` Master delay, `Test 2.XML` `AUDIO1` + Master LPF) while keeping dry tracks clean and preserving Channel faders/pan without double-FX. | Automated XSD + round-trip + `.vstpreset` codec verified; ready for manual Bitwig UI check |
+| **M7** | `09_synth_multi_clip_params_and_mpe.xml`, `SONG001.XML` | VST3 `<Parameters><RealParameter parameterID="..."/>` automation curves on `DelugeSynth` & `DelugeFX` in Bitwig Studio | With `DelugeSynth.vst3` and `DelugeFX.vst3` installed, Bitwig binds `<Points unit="normalized"><Target parameter="..."/></Points>` to `DelugeSynth`/`DelugeFX` parameters via `parameterID` (e.g., `LPF Frequency` `724695349` on fixture 09 at beats `0.0`/`4.0` and `Sound Volume` `1336600346` on `SONG001.XML`) while keeping `DelugeFX` track volume/pan automation on DAW mixer channels. | Automated XSD + round-trip + `dawproject-py` + real VST3 binary automation verified; ready for manual Bitwig UI check |
 
 ## 3. Schema and Host Interpretation Items
 

@@ -135,6 +135,20 @@ class ReadEqBand:
 
 
 @dataclass(frozen=True)
+class ReadPluginParameter:
+    """Parameter declaration read from `<Device><Parameters>`."""
+
+    id: str
+    parameter_id: int | None
+    name: str
+    tag: str
+    unit: str
+    value: float | None
+    min_value: float | None
+    max_value: float | None
+
+
+@dataclass(frozen=True)
 class ReadDevice:
     """Device (`<Vst3Plugin>`, `<Equalizer>`, `<Compressor>`, etc.) read from `<Channel><Devices>`."""
 
@@ -158,6 +172,7 @@ class ReadDevice:
     plugin_version: str = ""
     state_path: str = ""
     state_external: bool = False
+    parameters: tuple[ReadPluginParameter, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -436,6 +451,39 @@ def _parse_device_element(dev_el: ET.Element) -> ReadDevice:
     thr_el = dev_el.find("Threshold")
     state_el = dev_el.find("State")
 
+    params_list: list[ReadPluginParameter] = []
+    params_el = dev_el.find("Parameters")
+    if params_el is not None:
+        for p_el in list(params_el):
+            pid_attr = p_el.attrib.get("parameterID")
+            val_attr = p_el.attrib.get("value")
+            min_attr = p_el.attrib.get("min")
+            max_attr = p_el.attrib.get("max")
+            try:
+                parsed_val = float(val_attr) if val_attr is not None else None
+            except ValueError:
+                parsed_val = None
+            try:
+                parsed_min = float(min_attr) if min_attr is not None else None
+            except ValueError:
+                parsed_min = None
+            try:
+                parsed_max = float(max_attr) if max_attr is not None else None
+            except ValueError:
+                parsed_max = None
+            params_list.append(
+                ReadPluginParameter(
+                    id=p_el.attrib.get("id", ""),
+                    parameter_id=int(pid_attr) if pid_attr is not None else None,
+                    name=p_el.attrib.get("name", ""),
+                    tag=p_el.tag,
+                    unit=p_el.attrib.get("unit", ""),
+                    value=parsed_val,
+                    min_value=parsed_min,
+                    max_value=parsed_max,
+                )
+            )
+
     return ReadDevice(
         id=dev_el.attrib.get("id", ""),
         device_tag=dev_el.tag,
@@ -463,6 +511,7 @@ def _parse_device_element(dev_el: ET.Element) -> ReadDevice:
             if state_el is not None
             else False
         ),
+        parameters=tuple(params_list),
     )
 
 
@@ -742,6 +791,7 @@ def _assert_envelopes_match(
     actual_envs: tuple[ReadPointsEnvelope, ...],
     *,
     beat_tol: float,
+    valid_vst3_param_ids: set[str] | None = None,
 ) -> None:
     assert len(actual_envs) == len(expected_envs), (
         f"Envelope count mismatch: {len(actual_envs)} != {len(expected_envs)}"
@@ -764,6 +814,13 @@ def _assert_envelopes_match(
         ):
             assert act_env.expression == "transpose"
             assert act_env.unit == "semitones"
+        elif exp_env.target_kind == "vst3_param":
+            assert act_env.parameter != ""
+            assert act_env.unit == "normalized"
+            if valid_vst3_param_ids is not None:
+                assert act_env.parameter in valid_vst3_param_ids, (
+                    f"VST3 envelope target {act_env.parameter!r} not in declared VST3 parameters {sorted(valid_vst3_param_ids)}"
+                )
         elif exp_env.target_kind == "param":
             assert act_env.parameter != ""
             assert act_env.unit == exp_env.unit
@@ -787,6 +844,7 @@ def _assert_clip_matches_plan(
     expected_enable: bool,
     beat_tol: float,
     vel_tol: float,
+    valid_vst3_param_ids: set[str] | None = None,
 ) -> None:
     assert read_clip.name == plan_clip.name
     assert abs(read_clip.time - expected_time) <= beat_tol
@@ -803,9 +861,14 @@ def _assert_clip_matches_plan(
             for e in plan_clip.envelopes
             if e.points
             and not e.is_static_override
-            and e.target_kind in ("cc1", "pitch_bend", "channel_pressure", "param", "transpose")
+            and e.target_kind in ("cc1", "pitch_bend", "channel_pressure", "param", "transpose", "vst3_param")
         ]
-        _assert_envelopes_match(exp_clip_envs, read_clip.envelopes, beat_tol=beat_tol)
+        _assert_envelopes_match(
+            exp_clip_envs,
+            read_clip.envelopes,
+            beat_tol=beat_tol,
+            valid_vst3_param_ids=valid_vst3_param_ids,
+        )
     elif isinstance(plan_clip, AudioClipPlan):
         assert read_clip.audio is not None
         assert len(read_clip.audio.warps) == 2
@@ -819,7 +882,7 @@ def _assert_clip_matches_plan(
             for e in plan_clip.envelopes
             if e.points
             and not e.is_static_override
-            and e.target_kind in ("cc1", "pitch_bend", "channel_pressure", "param", "transpose")
+            and e.target_kind in ("cc1", "pitch_bend", "channel_pressure", "param", "transpose", "vst3_param")
         ]
         expected_count = len(exp_audio_envs) + (1 if abs(semi_shift) > 1e-9 else 0)
         assert len(read_clip.envelopes) == expected_count
@@ -827,9 +890,19 @@ def _assert_clip_matches_plan(
             assert read_clip.envelopes[0].expression == "transpose"
             assert read_clip.envelopes[0].unit == "semitones"
             assert abs(read_clip.envelopes[0].points[0].value - semi_shift) <= 1e-5
-            _assert_envelopes_match(exp_audio_envs, read_clip.envelopes[1:], beat_tol=beat_tol)
+            _assert_envelopes_match(
+                exp_audio_envs,
+                read_clip.envelopes[1:],
+                beat_tol=beat_tol,
+                valid_vst3_param_ids=valid_vst3_param_ids,
+            )
         else:
-            _assert_envelopes_match(exp_audio_envs, read_clip.envelopes, beat_tol=beat_tol)
+            _assert_envelopes_match(
+                exp_audio_envs,
+                read_clip.envelopes,
+                beat_tol=beat_tol,
+                valid_vst3_param_ids=valid_vst3_param_ids,
+            )
 
 
 def _assert_kit_drum_container_matches_plan(
@@ -928,6 +1001,19 @@ def _assert_channel_devices_match(
             assert r_vst.state_external == bool(p_dev.params.get("state_external", False))
             if exp_state_path and not r_vst.state_external and archive_entries:
                 assert exp_state_path in archive_entries
+            assert len(r_vst.parameters) == len(p_dev.vst3_parameters), (
+                f"VST3 parameter count mismatch on {p_dev.device_id!r}: "
+                f"{len(r_vst.parameters)} != {len(p_dev.vst3_parameters)}"
+            )
+            for exp_vp, act_vp in zip(p_dev.vst3_parameters, r_vst.parameters):
+                assert act_vp.tag == "RealParameter"
+                assert act_vp.id != ""
+                assert act_vp.parameter_id == exp_vp.vst3_param_id
+                assert act_vp.name == exp_vp.name
+                assert act_vp.unit == exp_vp.unit
+                assert act_vp.value is not None and abs(act_vp.value - exp_vp.value) <= 1e-5
+                assert act_vp.min_value is not None and abs(act_vp.min_value - exp_vp.min_value) <= 1e-6
+                assert act_vp.max_value is not None and abs(act_vp.max_value - exp_vp.max_value) <= 1e-6
         elif p_dev.device_type == "equalizer":
             r_eq = r_devs_by_id.get(p_dev.device_id) or r_devs_by_tag.get("Equalizer")
             assert r_eq is not None
@@ -1017,13 +1103,27 @@ def assert_song_plan_roundtrip(
             assert abs(r_sends_by_dest["delay_return_ch"].volume_linear - p_trk.delay_send_linear) <= 1e-6
 
         # Verify arrangement track-level automation envelopes
+        track_vst_param_ids = {
+            vp.id
+            for d in r_trk.devices
+            if d.device_tag == "Vst3Plugin"
+            for vp in d.parameters
+            if vp.id
+        }
         exp_trk_envs = [
             e
             for e in p_trk.envelopes
-            if e.points and not e.is_static_override and e.target_kind in ("param", "transpose")
+            if e.points
+            and not e.is_static_override
+            and e.target_kind in ("param", "transpose", "vst3_param")
         ]
         act_trk_envs = read_proj.arrangement_envelopes_by_track.get(p_trk.track_id, ())
-        _assert_envelopes_match(exp_trk_envs, act_trk_envs, beat_tol=beat_tol)
+        _assert_envelopes_match(
+            exp_trk_envs,
+            act_trk_envs,
+            beat_tol=beat_tol,
+            valid_vst3_param_ids=track_vst_param_ids,
+        )
 
         if p_trk.track_type == "kit":
             assert r_trk.content_type == "tracks"
@@ -1054,6 +1154,17 @@ def assert_song_plan_roundtrip(
                     else p_trk.is_muted
                 )
                 assert m_ct.muted == expected_midi_muted
+
+    vst_param_ids_by_track: dict[str, set[str]] = {
+        rt.id: {
+            vp.id
+            for d in rt.devices
+            if d.device_tag == "Vst3Plugin"
+            for vp in d.parameters
+            if vp.id
+        }
+        for rt in read_proj.tracks
+    }
 
     # Scenes & ClipSlots
     assert len(read_proj.scenes) == len(plan.scenes)
@@ -1141,6 +1252,7 @@ def assert_song_plan_roundtrip(
                             expected_enable=p_slot.clip.enable,
                             beat_tol=beat_tol,
                             vel_tol=vel_tol,
+                            valid_vst3_param_ids=vst_param_ids_by_track.get(owner_trk.track_id, set()),
                         )
                 continue
 
@@ -1162,6 +1274,7 @@ def assert_song_plan_roundtrip(
                     expected_enable=p_slot.clip.enable,
                     beat_tol=beat_tol,
                     vel_tol=vel_tol,
+                    valid_vst3_param_ids=vst_param_ids_by_track.get(p_slot.track_id, set()),
                 )
 
     # Arrangement instances per track
@@ -1220,6 +1333,7 @@ def assert_song_plan_roundtrip(
                         expected_enable=exp_enable,
                         beat_tol=beat_tol,
                         vel_tol=vel_tol,
+                        valid_vst3_param_ids=vst_param_ids_by_track.get(p_trk.track_id, set()),
                     )
             continue
 
@@ -1239,6 +1353,7 @@ def assert_song_plan_roundtrip(
                 expected_enable=exp_enable,
                 beat_tol=beat_tol,
                 vel_tol=vel_tol,
+                valid_vst3_param_ids=vst_param_ids_by_track.get(p_trk.track_id, set()),
             )
 
     # Markers

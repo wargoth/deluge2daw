@@ -486,7 +486,7 @@ def test_ws8_audio_kit_sound_none_master_placement_and_double_fx_avoidance(tmp_p
     assert plan.fx_plugin == "deluge-fx"
     t0, t1, t2, t3, t4, t5 = plan.tracks
 
-    # t0: WetAudio -> DelugeFX, keeps volume/pan, NO Equalizer/Compressor/Sends, NO UNMAPPED_AUTOMATION_PARAM
+    # t0: WetAudio -> DelugeFX, keeps volume on Channel and binds lpf_freq to DelugeFX, NO Equalizer/Compressor/Sends, NO UNMAPPED_AUTOMATION_PARAM
     assert [d.device_id for d in t0.devices] == ["t0_fx"]
     assert t0.devices[0].device_role == "audioFX"
     assert t0.devices[0].device_name == DELUGE_FX_NAME
@@ -494,16 +494,18 @@ def test_ws8_audio_kit_sound_none_master_placement_and_double_fx_avoidance(tmp_p
     assert t0.has_delay_send is False
     assert t0.volume_linear != 1.0
     assert t0.pan_norm != 0.0
-    assert [e.param_name for e in t0.envelopes] == ["volume"]
+    assert [e.param_name for e in t0.envelopes] == ["volume", "vst3:lpf_freq"]
+    assert [p.apvts_id for p in t0.devices[0].vst3_parameters] == ["lpf_freq"]
     assert not any(n.code == "UNMAPPED_AUTOMATION_PARAM" for n in plan.notices)
-    assert any(n.code == "DELUGE_FX_AUTOMATION_UNMAPPED" and n.context.endswith("lpfFrequency") for n in plan.notices)
+    assert not any(n.code == "DELUGE_FX_AUTOMATION_UNMAPPED" and n.context.endswith("lpfFrequency") for n in plan.notices)
 
     # t1: DryAudio -> neutral, no devices
     assert t1.devices == ()
 
-    # t2: FxKit -> DelugeFX on parent submix bus, keeps track volume automation
+    # t2: FxKit -> DelugeFX on parent submix bus, keeps track volume automation and binds lpf_freq to DelugeFX
     assert [d.device_id for d in t2.devices] == ["t2_fx"]
-    assert [e.param_name for e in t2.envelopes] == ["volume"]
+    assert [e.param_name for e in t2.envelopes] == ["volume", "vst3:lpf_freq"]
+    assert [p.apvts_id for p in t2.devices[0].vst3_parameters] == ["lpf_freq"]
 
     # t3: WetSynth with deluge-vst -> DelugeSynth ONLY (never stacked with DelugeFX!)
     assert [d.device_id for d in t3.devices] == ["t3_synth"]
@@ -902,7 +904,7 @@ def test_ws8_filter_mode_route_canonicalization_and_sidechain_sync_gating() -> N
 
 
 def test_ws8_master_automation_unmapped_and_aliased_dedup_and_multi_clip_diffs() -> None:
-    """Verify master unmapped automation, zero double-reporting for aliases, multi-clip FX vs vol/pan diffs, and merged vol_curve."""
+    """Verify master unmapped automation, zero double-reporting for unmappable FX params, VST3 FX binding vs vol/pan, and merged vol_curve."""
     auto_curve = "0x40000000" + "0000000000000000" + "7FFFFFFF80000060"
     vol_a = "0x20000000"
     vol_b = "0x60000000"
@@ -911,7 +913,7 @@ def test_ws8_master_automation_unmapped_and_aliased_dedup_and_multi_clip_diffs()
     <songParams delayFeedback="{auto_curve}" lpfFrequency="{auto_curve}" />
     <instruments>
         <audioTrack name="AliasAudio" clipInstances="0x000000000000018000000000000001800000018000000001">
-            <defaultParams volume="{vol_a}" delayRate="{auto_curve}" sidechainCompressorVolume="{auto_curve}" />
+            <defaultParams volume="{vol_a}" delayRate="{auto_curve}" sidechainCompressorVolume="{auto_curve}" noteProbability="{auto_curve}" />
         </audioTrack>
         <kit name="ArpKit" presetName="ArpKit" presetFolder="KITS" clipInstances="0x000000000000018000000002">
             <arpeggiator mode="arp" numOctaves="2" />
@@ -924,7 +926,7 @@ def test_ws8_master_automation_unmapped_and_aliased_dedup_and_multi_clip_diffs()
     <sections><section id="0" numRepeats="1" /></sections>
     <sessionClips>
         <audioClip trackName="AliasAudio" filePath="SAMPLES/AUDIO/loop1.wav" startSamplePos="0" endSamplePos="44100" length="384" section="0">
-            <params pan="0x20000000" lpfFrequency="0x40000000" delayRate="{auto_curve}" sidechainCompressorVolume="{auto_curve}" />
+            <params pan="0x20000000" lpfFrequency="0x40000000" delayRate="{auto_curve}" sidechainCompressorVolume="{auto_curve}" noteProbability="{auto_curve}" />
         </audioClip>
         <audioClip trackName="AliasAudio" filePath="SAMPLES/AUDIO/loop1.wav" startSamplePos="0" endSamplePos="44100" length="384" section="0">
             <params volume="{vol_b}" pan="-0x20000000" lpfFrequency="0x10000000" delayRate="0x10000000" />
@@ -945,23 +947,29 @@ def test_ws8_master_automation_unmapped_and_aliased_dedup_and_multi_clip_diffs()
     ]
     assert {n.context for n in master_unmapped} == {"master:delayFeedback", "master:lpfFrequency"}
 
-    # 2. Zero double-reporting for aliased automated params (delayRate / sidechainCompressorVolume) on t0
+    # 2. Unmappable noteProbability on t0 reports DELUGE_FX_AUTOMATION_UNMAPPED once, while delayRate & sidechainCompressorVolume bind to DelugeFX
     t0_fx_unmapped = [
         n for n in plan.notices if n.code == "DELUGE_FX_AUTOMATION_UNMAPPED" and n.context.startswith("t0:")
     ]
-    delay_notices = [n for n in t0_fx_unmapped if n.context.endswith(("delayRate", "delayFeedback"))]
-    sc_notices = [
-        n for n in t0_fx_unmapped if n.context.endswith(("sidechainCompressorVolume", "compressorThreshold"))
-    ]
-    assert len(delay_notices) == 1
-    assert len(sc_notices) == 1
+    assert len(t0_fx_unmapped) == 1
+    assert t0_fx_unmapped[0].context.endswith(":noteProbability")
 
-    # 3. Multi-clip static FX diffs stripped from clips/track envelopes, while volume & pan diffs kept on t0
+    # 3. Multi-clip static FX diffs & automated FX params bind to DelugeFX vst3_param, while volume & pan stay on Channel
     t0 = plan.tracks[0]
-    assert {e.param_name for e in t0.envelopes} == {"volume", "pan"}
-    assert [p.raw_value for p in t0.envelopes[0].points] == [0x20000000, 0x60000000]
+    assert {(e.target_kind, e.param_name) for e in t0.envelopes} == {
+        ("param", "volume"),
+        ("param", "pan"),
+        ("vst3_param", "vst3:delay_rate"),
+        ("vst3_param", "vst3:lpf_freq"),
+        ("vst3_param", "vst3:sidechain_duck"),
+    }
+    vol_env = next(e for e in t0.envelopes if e.param_name == "volume")
+    assert [p.raw_value for p in vol_env.points] == [0x20000000, 0x60000000]
     for clip in t0.session_clips:
-        assert all(e.param_name in ("volume", "pan") for e in clip.envelopes)
+        assert all(
+            e.target_kind == "vst3_param" or e.param_name in ("volume", "pan")
+            for e in clip.envelopes
+        )
 
     # 4. vol_curve read from merged_output_params when clip0 only specifies partial active params (pan/lpf, not volume)
     from deluge2daw.semantics.unroll import deluge_volume_to_linear

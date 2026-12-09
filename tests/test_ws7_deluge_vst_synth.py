@@ -716,8 +716,8 @@ def test_ws7_ws1_modulation_song_deluge_vst_and_kit_comp_untouched() -> None:
     assert not any(n.code == "SILENT_SYNTH_TRACK" for n in plan.notices)
 
 
-def test_ws7_ws1_fixture_09_mpe_preserved_and_unmapped_automation_notices() -> None:
-    """Fixture 09 in deluge-vst mode: mpe=1, MPE & clip expression kept, param diffs stripped with notice."""
+def test_ws7_ws1_fixture_09_mpe_preserved_and_vst3_param_diffs_bound() -> None:
+    """Fixture 09 in deluge-vst mode: mpe=1, MPE & clip expression kept, 4 synth diffs bound to VST3 params."""
     song = parse_song_file(SYNTHETIC_DIR / "09_synth_multi_clip_params_and_mpe.xml")
     plan = build_song_plan(song)
 
@@ -729,7 +729,19 @@ def test_ws7_ws1_fixture_09_mpe_preserved_and_unmapped_automation_notices() -> N
 
     t0 = plan.tracks[0]
     assert [d.device_type for d in t0.devices] == ["vst3"]
-    assert t0.envelopes == ()
+    assert [p.apvts_id for p in t0.devices[0].vst3_parameters] == [
+        "lpf_freq",
+        "lpf_res",
+        "pan",
+        "volume",
+    ]
+    assert [e.param_name for e in t0.envelopes] == [
+        "vst3:lpf_freq",
+        "vst3:lpf_res",
+        "vst3:pan",
+        "vst3:volume",
+    ]
+    assert all(e.target_kind == "vst3_param" and e.unit == "normalized" for e in t0.envelopes)
 
     clip0, clip1 = t0.session_clips
     assert isinstance(clip0, NoteClipPlan) and isinstance(clip1, NoteClipPlan)
@@ -741,22 +753,18 @@ def test_ws7_ws1_fixture_09_mpe_preserved_and_unmapped_automation_notices() -> N
     assert len(clip0.notes[0].timbre_points) == 2
     assert len(clip0.notes[0].pressure_points) == 2
 
-    # Unbound static_diff / param envelopes stripped from clip1, and DELUGE_VST_AUTOMATION_UNMAPPED emitted
-    assert not any(e.target_kind in ("param", "static_diff") for e in clip1.envelopes)
-    unmapped = [n for n in plan.notices if n.code == "DELUGE_VST_AUTOMATION_UNMAPPED"]
-    assert len(unmapped) == 4
-    assert all(n.level == "notice" for n in unmapped)
-    assert all("points)" in n.message for n in unmapped)
-    unmapped_params = {n.context.split(":")[-1] for n in unmapped}
-    assert unmapped_params == {"volume", "pan", "lpfFrequency", "lpfResonance"}
+    # Static diff envelopes use target_kind="vst3_param" + is_static_override=True, and 0 unmapped notices
+    assert all(e.target_kind == "vst3_param" and e.is_static_override for e in clip1.envelopes)
+    assert not any(n.code == "DELUGE_VST_AUTOMATION_UNMAPPED" for n in plan.notices)
     assert not any(n.code == "UNMAPPED_AUTOMATION_PARAM" for n in plan.notices)
 
 
 def test_ws7_ws1_unmapped_automation_no_double_reporting_and_keeps_transpose() -> None:
-    """Verify automated synth params emit DELUGE_VST_AUTOMATION_UNMAPPED once without UNMAPPED_AUTOMATION_PARAM, while keeping transpose."""
+    """Verify mappable synth params bind to VST3 while genuinely unmappable params emit DELUGE_VST_AUTOMATION_UNMAPPED once, keeping transpose."""
     vol_auto = "0x40000000" + "0000000000000000" + "7FFFFFFF80000060"
     pitch_auto = "0x00000000" + "0000000000000000" + "2000000080000060"
     osc_a_auto = "0x40000000" + "0000000000000000" + "7FFFFFFF80000060"
+    bass_freq_auto = "0x00000000" + "0000000000000000" + "3000000080000060"
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
     <instruments>
@@ -767,7 +775,7 @@ def test_ws7_ws1_unmapped_automation_no_double_reporting_and_keeps_transpose() -
     <sections><section id="0" numRepeats="1" /></sections>
     <sessionClips>
         <instrumentClip clipName="Auto Clip" instrumentPresetName="AUTO_SYNTH" instrumentPresetFolder="SYNTHS" isPlaying="1" length="384" section="0">
-            <soundParams volume="{vol_auto}" pitch="{pitch_auto}" oscAVolume="{osc_a_auto}" />
+            <soundParams volume="{vol_auto}" pitch="{pitch_auto}" oscAVolume="{osc_a_auto}" bassFrequency="{bass_freq_auto}" />
             <noteRows>
                 <noteRow y="60" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000" />
             </noteRows>
@@ -780,28 +788,35 @@ def test_ws7_ws1_unmapped_automation_no_double_reporting_and_keeps_transpose() -
     t0 = plan.tracks[0]
     clip0 = t0.session_clips[0]
     assert isinstance(clip0, NoteClipPlan)
-    assert [e.target_kind for e in clip0.envelopes] == ["transpose"]
-    assert [e.target_kind for e in t0.envelopes] == ["transpose"]
+    assert [(e.target_kind, e.param_name) for e in clip0.envelopes] == [
+        ("vst3_param", "vst3:volume"),
+        ("transpose", "transpose"),
+        ("vst3_param", "vst3:osc1_vol"),
+    ]
+    assert [(e.target_kind, e.param_name) for e in t0.envelopes] == [
+        ("transpose", "transpose"),
+        ("vst3_param", "vst3:osc1_vol"),
+        ("vst3_param", "vst3:volume"),
+    ]
+    assert [p.apvts_id for p in t0.devices[0].vst3_parameters] == ["osc1_vol", "volume"]
 
     assert not any(n.code == "UNMAPPED_AUTOMATION_PARAM" for n in plan.notices)
     unmapped = [n for n in plan.notices if n.code == "DELUGE_VST_AUTOMATION_UNMAPPED"]
-    assert [(n.context.split(":")[-1], n.level) for n in unmapped] in (
-        [("volume", "notice"), ("oscAVolume", "notice")],
-        [("oscAVolume", "notice"), ("volume", "notice")],
-    )
+    assert [(n.context.split(":")[-1], n.level) for n in unmapped] == [("bassFrequency", "notice")]
 
 
 def test_ws7_ws1_track_level_active_params_unmapped_automation_with_clips() -> None:
-    """Verify track-level automated output.active_params emits notices once and strips param envelopes even with clips."""
+    """Verify track-level automated output.active_params binds mapped params and reports unmappable ones once even with clips."""
     vol_auto = "0x40000000" + "0000000000000000" + "7FFFFFFF80000060"
     osc_a_auto = "0x40000000" + "0000000000000000" + "7FFFFFFF80000060"
     pitch_auto = "0x00000000" + "0000000000000000" + "2000000080000060"
+    note_prob_auto = "0x7FFFFFFF" + "0000000000000000" + "4000000080000060"
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
     <instruments>
         <sound presetName="TRACK_AUTO_SYNTH" presetFolder="SYNTHS" clipInstances="0x000000000000018000000000">
             <osc1 type="saw" transpose="0" cents="0" />
-            <defaultParams volume="{vol_auto}" oscAVolume="{osc_a_auto}" pitch="{pitch_auto}" lpfFrequency="0x40000000" />
+            <defaultParams volume="{vol_auto}" oscAVolume="{osc_a_auto}" pitch="{pitch_auto}" noteProbability="{note_prob_auto}" lpfFrequency="0x40000000" />
         </sound>
     </instruments>
     <sections><section id="0" numRepeats="1" /></sections>
@@ -818,12 +833,16 @@ def test_ws7_ws1_track_level_active_params_unmapped_automation_with_clips() -> N
 
     t0 = plan.tracks[0]
     assert [d.device_type for d in t0.devices] == ["vst3"]
-    assert [e.target_kind for e in t0.envelopes] == ["transpose"]
+    assert [(e.target_kind, e.param_name) for e in t0.envelopes] == [
+        ("transpose", "transpose"),
+        ("vst3_param", "vst3:osc1_vol"),
+        ("vst3_param", "vst3:volume"),
+    ]
     assert not any(n.code == "UNMAPPED_AUTOMATION_PARAM" for n in plan.notices)
     unmapped = [n for n in plan.notices if n.code == "DELUGE_VST_AUTOMATION_UNMAPPED"]
     unmapped_keys = {n.context.split(":")[-1] for n in unmapped}
-    assert unmapped_keys == {"volume", "oscAVolume"}
-    assert len(unmapped) == 2
+    assert unmapped_keys == {"noteProbability"}
+    assert len(unmapped) == 1
 
 
 def test_ws7_ws1_synth_plugin_none_preserves_legacy_behavior() -> None:

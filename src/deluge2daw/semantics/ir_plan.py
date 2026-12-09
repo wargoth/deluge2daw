@@ -300,6 +300,20 @@ class KitDrumPlan:
 
 
 @dataclass(frozen=True)
+class Vst3ParameterPlan:
+    """Automatable VST3 plugin parameter declared under `<Vst3Plugin><Parameters>`."""
+
+    param_key: str
+    apvts_id: str
+    vst3_param_id: int
+    name: str
+    value: float
+    min_value: float = 0.0
+    max_value: float = 1.0
+    unit: str = "normalized"
+
+
+@dataclass(frozen=True)
 class DevicePlan:
     """Target-neutral instrument, note FX, or audio FX device specification."""
 
@@ -309,6 +323,7 @@ class DevicePlan:
     device_role: str = "audioFX"
     enabled: bool = True
     params: dict[str, float | int | str | bool] = field(default_factory=dict)
+    vst3_parameters: tuple[Vst3ParameterPlan, ...] = ()
 
 
 @dataclass(frozen=True)

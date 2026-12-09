@@ -22,6 +22,7 @@ from deluge2daw.semantics.ir_plan import (
     ScenePlan,
     SongPlan,
     TrackPlan,
+    Vst3ParameterPlan,
 )
 from deluge2daw.semantics.policy import (
     VALID_FX_PLUGINS,
@@ -91,9 +92,20 @@ from deluge2daw.semantics.unroll import (
     transform_note_position_in_pass,
     unroll_instrument_clip,
 )
+from deluge2daw.semantics.vst3_params import (
+    DELUGE_FX_PARAM_MAP,
+    DELUGE_SYNTH_PARAM_MAP,
+    Vst3ParamSpec,
+    resolve_vst3_param_baseline_norm,
+    resolve_vst3_param_spec,
+    resolve_vst3_spec_by_apvts_id,
+    scale_deluge_q31_to_vst3_norm,
+)
 
 __all__ = [
     "DEFAULT_SECTION_COLOURS",
+    "DELUGE_FX_PARAM_MAP",
+    "DELUGE_SYNTH_PARAM_MAP",
     "MAX_UNROLL_BARS_DEFAULT",
     "VALID_FX_PLUGINS",
     "VALID_KIT_MODES",
@@ -118,6 +130,8 @@ __all__ = [
     "SemanticPolicy",
     "SongPlan",
     "TrackPlan",
+    "Vst3ParamSpec",
+    "Vst3ParameterPlan",
     "aiff_to_wav_bytes",
     "apply_probability",
     "apply_probability_to_clip",
@@ -162,9 +176,13 @@ __all__ = [
     "order_section_ids",
     "resolve_row_direction",
     "resolve_sd_path",
+    "resolve_vst3_param_baseline_norm",
+    "resolve_vst3_param_spec",
+    "resolve_vst3_spec_by_apvts_id",
     "reverse_wav_bytes",
     "sanitize_archive_sample_path",
     "scale_deluge_param_value",
+    "scale_deluge_q31_to_vst3_norm",
     "split_fill",
     "ticks_to_beats",
     "ticks_to_fraction_beats",

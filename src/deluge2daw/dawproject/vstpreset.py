@@ -15,6 +15,7 @@ from deluge2daw.vstpreset import (
     VSTPRESET_VERSION,
     VstPreset,
     build_vstpreset_bytes,
+    juce_vst3_param_id,
     parse_vstpreset_bytes,
 )
 
@@ -33,5 +34,6 @@ __all__ = [
     "VSTPRESET_VERSION",
     "VstPreset",
     "build_vstpreset_bytes",
+    "juce_vst3_param_id",
     "parse_vstpreset_bytes",
 ]

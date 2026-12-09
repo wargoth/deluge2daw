@@ -34,6 +34,7 @@ from deluge2daw.dawproject.reader import (
     ReadEqBand,
     ReadMarker,
     ReadNote,
+    ReadPluginParameter,
     ReadPoint,
     ReadPointsEnvelope,
     ReadScene,
@@ -65,6 +66,7 @@ from deluge2daw.dawproject.vstpreset import (
     VSTPRESET_VERSION,
     VstPreset,
     build_vstpreset_bytes,
+    juce_vst3_param_id,
     parse_vstpreset_bytes,
 )
 
@@ -94,6 +96,7 @@ __all__ = [
     "ReadEqBand",
     "ReadMarker",
     "ReadNote",
+    "ReadPluginParameter",
     "ReadPoint",
     "ReadPointsEnvelope",
     "ReadScene",
@@ -112,6 +115,7 @@ __all__ = [
     "get_metadata_schema",
     "get_project_schema",
     "is_valid_xs_id",
+    "juce_vst3_param_id",
     "package_dawproject_bytes",
     "package_dawproject_files",
     "parse_vstpreset_bytes",

@@ -141,10 +141,15 @@ def _format_device_list(devices: tuple[DevicePlan, ...]) -> str:
             parts.append("Compressor")
         elif dev.device_type == "vst3":
             state_path = dev.params.get("state_path", "")
+            param_suffix = (
+                f", {len(dev.vst3_parameters)} automated params"
+                if dev.vst3_parameters
+                else ""
+            )
             if state_path:
-                parts.append(f"{dev.device_name or 'VST3'} (VST3, {state_path})")
+                parts.append(f"{dev.device_name or 'VST3'} (VST3, {state_path}{param_suffix})")
             else:
-                parts.append(f"{dev.device_name or 'VST3'} (VST3)")
+                parts.append(f"{dev.device_name or 'VST3'} (VST3{param_suffix})")
         elif dev.device_type == "arpeggiator":
             mode = dev.params.get("mode", "on")
             parts.append(f"Arpeggiator ({mode}, note-only ref)")

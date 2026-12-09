@@ -58,6 +58,13 @@ from deluge2daw.semantics.ir_plan import (
     SampleAssetPlan,
     SongPlan,
     TrackPlan,
+    Vst3ParameterPlan,
+)
+from deluge2daw.semantics.vst3_params import (
+    resolve_vst3_param_baseline_norm,
+    resolve_vst3_param_spec,
+    resolve_vst3_spec_by_apvts_id,
+    scale_deluge_q31_to_vst3_norm,
 )
 from deluge2daw.semantics.policy import (
     VALID_FX_PLUGINS,
@@ -249,10 +256,102 @@ def _compute_param_diffs(
     return diffs
 
 
-def _build_static_diff_envelopes(param_diffs: Mapping[str, int]) -> list[EnvelopePlan]:
+def _build_static_diff_envelopes(
+    param_diffs: Mapping[str, int],
+    *,
+    plugin_kind: str | None = None,
+) -> list[EnvelopePlan]:
     """Build `is_static_override=True` `EnvelopePlan`s for static per-clip parameter differences."""
     envs: list[EnvelopePlan] = []
+    seen_vst3_keys: set[str] = set()
     for pname, pval in sorted(param_diffs.items()):
+        if plugin_kind == "deluge-fx" and pname in ("volume", "volumePostFX", "volumePostReverbSend", "pan"):
+            mapped_diff = scale_deluge_param_value(pname, pval)
+            diff_unit = mapped_diff[2] if mapped_diff is not None else "normalized"
+            diff_val = (
+                mapped_diff[3]
+                if mapped_diff is not None
+                else (pval / float(1 << 31) + 1.0) * 0.5
+            )
+            envs.append(
+                EnvelopePlan(
+                    param_name=mapped_diff[0] if mapped_diff is not None else pname,
+                    target_kind="static_diff",
+                    unit=diff_unit,
+                    points=(
+                        EnvelopePointPlan(
+                            time_beats=0.0,
+                            value=diff_val,
+                            raw_value=pval,
+                            is_interpolated=False,
+                        ),
+                    ),
+                    is_static_override=True,
+                )
+            )
+            continue
+
+        if plugin_kind in ("deluge-synth", "deluge-fx"):
+            spec = resolve_vst3_param_spec(plugin_kind, pname)
+            if spec is not None:
+                vkey = f"vst3:{spec.apvts_id}"
+                if vkey in seen_vst3_keys:
+                    continue
+                seen_vst3_keys.add(vkey)
+                envs.append(
+                    EnvelopePlan(
+                        param_name=vkey,
+                        target_kind="vst3_param",
+                        unit="normalized",
+                        points=(
+                            EnvelopePointPlan(
+                                time_beats=0.0,
+                                value=scale_deluge_q31_to_vst3_norm(pval, spec.scaling),
+                                raw_value=pval,
+                                is_interpolated=False,
+                            ),
+                        ),
+                        is_static_override=True,
+                    )
+                )
+            elif pname in ("pitch", "transpose"):
+                mapped_diff = scale_deluge_param_value(pname, pval)
+                if mapped_diff is not None:
+                    envs.append(
+                        EnvelopePlan(
+                            param_name=mapped_diff[0],
+                            target_kind="static_diff",
+                            unit=mapped_diff[2],
+                            points=(
+                                EnvelopePointPlan(
+                                    time_beats=0.0,
+                                    value=mapped_diff[3],
+                                    raw_value=pval,
+                                    is_interpolated=False,
+                                ),
+                            ),
+                            is_static_override=True,
+                        )
+                    )
+            else:
+                envs.append(
+                    EnvelopePlan(
+                        param_name=pname,
+                        target_kind="unmapped_param",
+                        unit="normalized",
+                        points=(
+                            EnvelopePointPlan(
+                                time_beats=0.0,
+                                value=(pval / float(1 << 31) + 1.0) * 0.5,
+                                raw_value=pval,
+                                is_interpolated=False,
+                            ),
+                        ),
+                        is_static_override=True,
+                    )
+                )
+            continue
+
         mapped_diff = scale_deluge_param_value(pname, pval)
         diff_unit = mapped_diff[2] if mapped_diff is not None else "normalized"
         diff_val = (
@@ -301,6 +400,120 @@ def _append_unmapped_automation_notices(
             )
 
 
+def _build_vst_clip_param_envelopes(
+    param_source: Mapping[str, ParamCurve],
+    ppq: int,
+    *,
+    plugin_kind: str,
+) -> list[EnvelopePlan]:
+    """Build clip-level parameter `EnvelopePlan`s directly from raw `ParamCurve`s for VST3 tracks."""
+    envelopes: list[EnvelopePlan] = []
+    seen_targets: set[str] = set()
+    is_fx = plugin_kind == "deluge-fx"
+
+    for pname, curve in param_source.items():
+        if not curve.is_automated:
+            continue
+        if is_fx and pname in ("volume", "volumePostFX", "volumePostReverbSend", "pan"):
+            mapped = scale_deluge_param_value(pname, curve.current_value)
+            if mapped is None:
+                continue
+            canon_name, target_kind, unit, _ = mapped
+            if canon_name in seen_targets:
+                continue
+            seen_targets.add(canon_name)
+            pts = tuple(
+                EnvelopePointPlan(
+                    time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                    value=pt_mapped[3]
+                    if (pt_mapped := scale_deluge_param_value(pname, pt.value)) is not None
+                    else 0.0,
+                    raw_value=pt.value,
+                    is_interpolated=pt.is_interpolated,
+                )
+                for pt in curve.points
+            )
+            envelopes.append(
+                EnvelopePlan(
+                    param_name=canon_name,
+                    target_kind=target_kind,
+                    unit=unit,
+                    points=pts,
+                )
+            )
+            continue
+
+        if pname in ("pitch", "transpose"):
+            mapped = scale_deluge_param_value(pname, curve.current_value)
+            if mapped is None or "transpose" in seen_targets:
+                continue
+            seen_targets.add("transpose")
+            pts = tuple(
+                EnvelopePointPlan(
+                    time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                    value=pt_mapped[3]
+                    if (pt_mapped := scale_deluge_param_value(pname, pt.value)) is not None
+                    else 0.0,
+                    raw_value=pt.value,
+                    is_interpolated=pt.is_interpolated,
+                )
+                for pt in curve.points
+            )
+            envelopes.append(
+                EnvelopePlan(
+                    param_name="transpose",
+                    target_kind="transpose",
+                    unit="semitones",
+                    points=pts,
+                )
+            )
+            continue
+
+        spec = resolve_vst3_param_spec(plugin_kind, pname)
+        if spec is not None:
+            vkey = f"vst3:{spec.apvts_id}"
+            if vkey in seen_targets:
+                continue
+            seen_targets.add(vkey)
+            pts = tuple(
+                EnvelopePointPlan(
+                    time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                    value=scale_deluge_q31_to_vst3_norm(pt.value, spec.scaling),
+                    raw_value=pt.value,
+                    is_interpolated=pt.is_interpolated,
+                )
+                for pt in curve.points
+            )
+            envelopes.append(
+                EnvelopePlan(
+                    param_name=vkey,
+                    target_kind="vst3_param",
+                    unit="normalized",
+                    points=pts,
+                )
+            )
+        else:
+            pts = tuple(
+                EnvelopePointPlan(
+                    time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                    value=(pt.value / float(1 << 31) + 1.0) * 0.5,
+                    raw_value=pt.value,
+                    is_interpolated=pt.is_interpolated,
+                )
+                for pt in curve.points
+            )
+            envelopes.append(
+                EnvelopePlan(
+                    param_name=pname,
+                    target_kind="unmapped_param",
+                    unit="normalized",
+                    points=pts,
+                )
+            )
+
+    return envelopes
+
+
 def _build_audio_clip_plan(
     clip: AudioClip,
     ppq: int,
@@ -309,6 +522,8 @@ def _build_audio_clip_plan(
     baseline_params: dict[str, ParamCurve],
     is_active_clip: bool,
     notices: list[ConversionNotice],
+    *,
+    plugin_kind: str | None = None,
 ) -> AudioClipPlan:
     clip_id = (
         f"arr_aclip_{clip.clip_index}"
@@ -362,12 +577,17 @@ def _build_audio_clip_plan(
         if knob > -64:
             fade_in_sec = max(0.0, ((knob + 64) / 128.0) * 2.0)
 
-    envelopes: list[EnvelopePlan] = list(build_param_curve_envelopes(clip.params, ppq))
+    if plugin_kind in ("deluge-synth", "deluge-fx"):
+        envelopes: list[EnvelopePlan] = _build_vst_clip_param_envelopes(
+            clip.params, ppq, plugin_kind=plugin_kind
+        )
+    else:
+        envelopes = list(build_param_curve_envelopes(clip.params, ppq))
 
     param_diffs: dict[str, int] = {}
     if not is_active_clip and baseline_params:
         param_diffs = _compute_param_diffs(clip.params, baseline_params)
-        envelopes.extend(_build_static_diff_envelopes(param_diffs))
+        envelopes.extend(_build_static_diff_envelopes(param_diffs, plugin_kind=plugin_kind))
         if param_diffs:
             notices.append(
                 ConversionNotice(
@@ -424,6 +644,8 @@ def _enrich_note_clip_multi_clip_diffs(
     output: OutputTrack,
     is_active_clip: bool,
     notices: list[ConversionNotice],
+    *,
+    plugin_kind: str | None = None,
 ) -> NoteClipPlan:
     """Detect static parameter, arpeggiator, and per-drum parameter differences vs the output's active clip."""
     if is_active_clip:
@@ -432,7 +654,7 @@ def _enrich_note_clip_multi_clip_diffs(
     envelopes = list(clip_plan.envelopes)
     clip_params = ir_clip.sound_params or ir_clip.kit_params or ir_clip.params
     param_diffs = _compute_param_diffs(clip_params, merged_output_params(output))
-    envelopes.extend(_build_static_diff_envelopes(param_diffs))
+    envelopes.extend(_build_static_diff_envelopes(param_diffs, plugin_kind=plugin_kind))
     if param_diffs:
         notices.append(
             ConversionNotice(
@@ -729,7 +951,7 @@ def _strip_vst_unbound_clip_envelopes(
     notices: list[ConversionNotice],
     reported_keys: set[tuple[str, str]],
 ) -> NoteClipPlan | AudioClipPlan:
-    """Strip unbound parameter envelopes from a DelugeSynth or DelugeFX clip."""
+    """Strip unmappable parameter envelopes from a DelugeSynth or DelugeFX clip and emit notice once."""
     is_fx = plugin_kind == "deluge-fx"
     notice_code = "DELUGE_FX_AUTOMATION_UNMAPPED" if is_fx else "DELUGE_VST_AUTOMATION_UNMAPPED"
     plugin_label = DELUGE_FX_NAME if is_fx else DELUGE_SYNTH_NAME
@@ -737,10 +959,7 @@ def _strip_vst_unbound_clip_envelopes(
     kept: list[EnvelopePlan] = []
     changed = False
     for env in clip_plan.envelopes:
-        if is_fx and env.param_name in ("volume", "pan"):
-            kept.append(env)
-            continue
-        if env.target_kind in ("param", "static_diff", "unmapped_param"):
+        if env.target_kind == "unmapped_param":
             changed = True
             key = (track_id, env.param_name)
             if env.points and key not in reported_keys:
@@ -1031,42 +1250,21 @@ def _build_track_arrangement_envelopes(
     """Build arrangement/track-level `EnvelopePlan`s from clip automation curves and multi-clip parameter diffs."""
     all_clips = (*track.session_clips, *track.arrangement_only_clips)
     track_envelopes: list[EnvelopePlan] = []
+    merged_out = merged_output_params(output)
 
     for canon_name in _ORDERED_MAPPABLE_PARAMS:
         mapped_info = scale_deluge_param_value(canon_name, 0)
         if mapped_info is None:
             continue
         _, target_kind, unit, _ = mapped_info
-        strip_for_vst = (
+        skip_native_for_vst = (
             plugin_kind == "deluge-synth" and target_kind == "param"
         ) or (
             plugin_kind == "deluge-fx"
             and target_kind == "param"
             and canon_name not in ("volume", "pan")
         )
-        if strip_for_vst:
-            out_curve = _find_active_param_curve(merged_output_params(output), canon_name)
-            if out_curve is not None and out_curve.is_automated and notices is not None:
-                key = (track.track_id, canon_name)
-                if reported_unmapped_keys is None or key not in reported_unmapped_keys:
-                    if reported_unmapped_keys is not None:
-                        reported_unmapped_keys.add(key)
-                    notice_code = (
-                        "DELUGE_FX_AUTOMATION_UNMAPPED"
-                        if plugin_kind == "deluge-fx"
-                        else "DELUGE_VST_AUTOMATION_UNMAPPED"
-                    )
-                    notices.append(
-                        ConversionNotice(
-                            code=notice_code,
-                            message=(
-                                f"Track {output.name!r} ({track.track_id}) has automated parameter "
-                                f"{canon_name!r} ({len(out_curve.points)} points) not bound to VST3 automation"
-                            ),
-                            level="notice",
-                            context=f"{track.track_id}:{canon_name}",
-                        )
-                    )
+        if skip_native_for_vst:
             continue
 
         has_clip_auto = any(
@@ -1103,7 +1301,7 @@ def _build_track_arrangement_envelopes(
             for inst in arrangement_instances
         )
 
-        out_curve = _find_active_param_curve(merged_output_params(output), canon_name)
+        out_curve = _find_active_param_curve(merged_out, canon_name)
         has_out_auto = out_curve is not None and out_curve.is_automated
 
         if not (has_clip_auto or has_static_diff or has_out_auto):
@@ -1213,6 +1411,208 @@ def _build_track_arrangement_envelopes(
                     points=tuple(pts),
                 )
             )
+
+    if plugin_kind in ("deluge-synth", "deluge-fx"):
+        vst_keys: set[str] = set()
+        for c in all_clips:
+            for e in c.envelopes:
+                if e.target_kind == "vst3_param" and e.points:
+                    vst_keys.add(e.param_name)
+        for inst in arrangement_instances:
+            if inst.clip is not None:
+                for e in inst.clip.envelopes:
+                    if e.target_kind == "vst3_param" and e.points:
+                        vst_keys.add(e.param_name)
+
+        out_curves_by_vkey: dict[str, tuple[str, ParamCurve]] = {}
+        for pname, curve in merged_out.items():
+            if not curve.is_automated:
+                continue
+            if plugin_kind == "deluge-fx" and pname in ("volume", "volumePostFX", "volumePostReverbSend", "pan"):
+                continue
+            if pname in ("pitch", "transpose"):
+                continue
+            spec = resolve_vst3_param_spec(plugin_kind, pname)
+            if spec is not None:
+                vkey = f"vst3:{spec.apvts_id}"
+                vst_keys.add(vkey)
+                out_curves_by_vkey.setdefault(vkey, (pname, curve))
+            elif notices is not None:
+                key = (track.track_id, pname)
+                if reported_unmapped_keys is None or key not in reported_unmapped_keys:
+                    if reported_unmapped_keys is not None:
+                        reported_unmapped_keys.add(key)
+                    notice_code = (
+                        "DELUGE_FX_AUTOMATION_UNMAPPED"
+                        if plugin_kind == "deluge-fx"
+                        else "DELUGE_VST_AUTOMATION_UNMAPPED"
+                    )
+                    notices.append(
+                        ConversionNotice(
+                            code=notice_code,
+                            message=(
+                                f"Track {output.name!r} ({track.track_id}) has automated parameter "
+                                f"{pname!r} ({len(curve.points)} points) not bound to VST3 automation"
+                            ),
+                            level="notice",
+                            context=f"{track.track_id}:{pname}",
+                        )
+                    )
+
+        for vkey in sorted(vst_keys):
+            apvts_id = vkey.removeprefix("vst3:")
+            spec = resolve_vst3_spec_by_apvts_id(plugin_kind, apvts_id)
+            if spec is None:
+                continue
+
+            has_clip_auto = any(
+                not e.is_static_override
+                and e.target_kind == "vst3_param"
+                and e.param_name == vkey
+                and len(e.points) > 0
+                for c in all_clips
+                for e in c.envelopes
+            ) or any(
+                inst.clip is not None
+                and any(
+                    not e.is_static_override
+                    and e.target_kind == "vst3_param"
+                    and e.param_name == vkey
+                    and len(e.points) > 0
+                    for e in inst.clip.envelopes
+                )
+                for inst in arrangement_instances
+            )
+            has_static_diff = any(
+                e.is_static_override and e.target_kind == "vst3_param" and e.param_name == vkey
+                for c in all_clips
+                for e in c.envelopes
+            ) or any(
+                inst.clip is not None
+                and any(
+                    e.is_static_override and e.target_kind == "vst3_param" and e.param_name == vkey
+                    for e in inst.clip.envelopes
+                )
+                for inst in arrangement_instances
+            )
+            out_entry = out_curves_by_vkey.get(vkey)
+            has_out_auto = out_entry is not None
+
+            if not (has_clip_auto or has_static_diff or has_out_auto):
+                continue
+
+            baseline_val = resolve_vst3_param_baseline_norm(plugin_kind, spec, output)
+            baseline_raw = 0
+            for alias in spec.deluge_aliases:
+                bc = merged_out.get(alias)
+                if bc is not None:
+                    baseline_raw = bc.current_value
+                    break
+
+            pts = []
+            if arrangement_instances:
+                for inst in arrangement_instances:
+                    if inst.clip is None:
+                        continue
+                    clip_auto_envs = [
+                        e
+                        for e in inst.clip.envelopes
+                        if not e.is_static_override
+                        and e.target_kind == "vst3_param"
+                        and e.param_name == vkey
+                        and len(e.points) > 0
+                    ]
+                    if clip_auto_envs:
+                        for pt in clip_auto_envs[0].points:
+                            abs_t = inst.start_beats + pt.time_beats
+                            if abs_t <= inst.end_beats + 1e-9:
+                                pts.append(
+                                    EnvelopePointPlan(
+                                        time_beats=abs_t,
+                                        value=pt.value,
+                                        raw_value=pt.raw_value,
+                                        is_interpolated=pt.is_interpolated,
+                                    )
+                                )
+                    elif has_static_diff:
+                        diff_envs = [
+                            e
+                            for e in inst.clip.envelopes
+                            if e.is_static_override
+                            and e.target_kind == "vst3_param"
+                            and e.param_name == vkey
+                            and e.points
+                        ]
+                        if diff_envs:
+                            d_pt = diff_envs[0].points[0]
+                            pts.append(
+                                EnvelopePointPlan(
+                                    time_beats=inst.start_beats,
+                                    value=d_pt.value,
+                                    raw_value=d_pt.raw_value,
+                                    is_interpolated=False,
+                                )
+                            )
+                        else:
+                            pts.append(
+                                EnvelopePointPlan(
+                                    time_beats=inst.start_beats,
+                                    value=baseline_val,
+                                    raw_value=baseline_raw,
+                                    is_interpolated=False,
+                                )
+                            )
+
+            if not pts:
+                for c in all_clips:
+                    clip_auto_envs = [
+                        e
+                        for e in c.envelopes
+                        if not e.is_static_override
+                        and e.target_kind == "vst3_param"
+                        and e.param_name == vkey
+                        and len(e.points) > 0
+                    ]
+                    if clip_auto_envs:
+                        pts.extend(clip_auto_envs[0].points)
+                        break
+
+            if not pts and has_static_diff:
+                for c in all_clips:
+                    diff_envs = [
+                        e
+                        for e in c.envelopes
+                        if e.is_static_override
+                        and e.target_kind == "vst3_param"
+                        and e.param_name == vkey
+                        and e.points
+                    ]
+                    if diff_envs:
+                        pts.append(diff_envs[0].points[0])
+                        break
+
+            if not pts and out_entry is not None:
+                _, out_curve = out_entry
+                for pt in out_curve.points:
+                    pts.append(
+                        EnvelopePointPlan(
+                            time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                            value=scale_deluge_q31_to_vst3_norm(pt.value, spec.scaling),
+                            raw_value=pt.value,
+                            is_interpolated=pt.is_interpolated,
+                        )
+                    )
+
+            if pts:
+                pts.sort(key=lambda p: p.time_beats)
+                track_envelopes.append(
+                    EnvelopePlan(
+                        param_name=vkey,
+                        target_kind="vst3_param",
+                        unit="normalized",
+                        points=tuple(pts),
+                    )
+                )
 
     return tuple(track_envelopes)
 
@@ -1420,8 +1820,9 @@ def build_song_plan(
                     baseline_params=merged_output_params(out),
                     is_active_clip=is_active,
                     notices=notices,
+                    plugin_kind=plugin_kind,
                 )
-                if plugin_kind == "deluge-fx":
+                if plugin_kind in ("deluge-synth", "deluge-fx"):
                     aclip_plan = _strip_vst_unbound_clip_envelopes(
                         aclip_plan,
                         track_id,
@@ -1493,6 +1894,22 @@ def build_song_plan(
                     drum_audio_hits=drum_hits,
                 )
 
+            # Re-bind parameter envelopes directly from raw clip params on VST3 tracks
+            if plugin_kind in ("deluge-synth", "deluge-fx"):
+                raw_clip_params = ir_clip.sound_params or ir_clip.kit_params or ir_clip.params
+                expr_envs = [
+                    e
+                    for e in nclip_plan.envelopes
+                    if e.target_kind in ("cc1", "pitch_bend", "channel_pressure")
+                ]
+                vst_param_envs = _build_vst_clip_param_envelopes(
+                    raw_clip_params, song.ppq, plugin_kind=plugin_kind
+                )
+                nclip_plan = replace(
+                    nclip_plan,
+                    envelopes=tuple([*expr_envs, *vst_param_envs]),
+                )
+
             # Detect multi-clip static param, arp, and per-drum param differences
             nclip_plan = _enrich_note_clip_multi_clip_diffs(
                 clip_plan=nclip_plan,
@@ -1500,6 +1917,7 @@ def build_song_plan(
                 output=out,
                 is_active_clip=is_active,
                 notices=notices,
+                plugin_kind=plugin_kind,
             )
             if plugin_kind in ("deluge-synth", "deluge-fx"):
                 nclip_plan = _strip_vst_unbound_clip_envelopes(
@@ -1537,7 +1955,7 @@ def build_song_plan(
         all_out_clips = (*out_session_clips, *out_arr_only_clips)
 
         merged_params = merged_output_params(out)
-        if not all_out_clips or plugin_kind in ("deluge-synth", "deluge-fx"):
+        if not all_out_clips:
             for pname, curve in merged_params.items():
                 if not curve.is_automated:
                     continue
@@ -1545,39 +1963,21 @@ def build_song_plan(
                     continue
                 if is_deluge_fx_track and pname in ("volume", "volumePostFX", "volumePostReverbSend", "pan"):
                     continue
-                if scale_deluge_param_value(pname, curve.current_value) is None or plugin_kind in (
-                    "deluge-synth",
-                    "deluge-fx",
-                ):
-                    mapped = scale_deluge_param_value(pname, 0)
-                    dedup_name = mapped[0] if mapped is not None else pname
-                    key = (track_id, dedup_name)
-                    if plugin_kind in ("deluge-synth", "deluge-fx") and key in reported_vst_unmapped:
-                        continue
-                    if plugin_kind == "deluge-fx":
-                        notice_code = "DELUGE_FX_AUTOMATION_UNMAPPED"
-                    elif plugin_kind == "deluge-synth":
-                        notice_code = "DELUGE_VST_AUTOMATION_UNMAPPED"
-                    else:
-                        notice_code = "UNMAPPED_AUTOMATION_PARAM"
+                if plugin_kind in ("deluge-synth", "deluge-fx"):
+                    # Handled in _build_track_arrangement_envelopes (bound vs DELUGE_*_AUTOMATION_UNMAPPED)
+                    continue
+                if scale_deluge_param_value(pname, curve.current_value) is None:
                     notices.append(
                         ConversionNotice(
-                            code=notice_code,
+                            code="UNMAPPED_AUTOMATION_PARAM",
                             message=(
                                 f"Track {out.name!r} ({track_id}) has automated parameter "
-                                f"{pname!r} ({len(curve.points)} points) "
-                                + (
-                                    "not bound to VST3 automation"
-                                    if plugin_kind in ("deluge-synth", "deluge-fx")
-                                    else "with no portable DAWproject target"
-                                )
+                                f"{pname!r} ({len(curve.points)} points) with no portable DAWproject target"
                             ),
                             level="notice",
                             context=f"{track_id}:{pname}",
                         )
                     )
-                    if plugin_kind in ("deluge-synth", "deluge-fx"):
-                        reported_vst_unmapped.add(key)
 
         automated_or_diff_params: set[str] = set()
         for c in all_out_clips:
@@ -1962,15 +2362,58 @@ def build_song_plan(
     for t in initial_tracks:
         t_insts = tuple(inst_by_track.get(t.track_id, ()))
         out = outputs_by_idx[t.output_index]
+        pkind = track_plugin_kind.get(out.output_index)
         trk_envelopes = _build_track_arrangement_envelopes(
             track=t,
             output=out,
             arrangement_instances=t_insts,
             ppq=song.ppq,
-            plugin_kind=track_plugin_kind.get(out.output_index),
+            plugin_kind=pkind,
             notices=notices,
             reported_unmapped_keys=reported_vst_unmapped,
         )
+        t_devices = t.devices
+        if pkind in ("deluge-synth", "deluge-fx"):
+            used_vkeys: set[str] = {
+                e.param_name
+                for e in trk_envelopes
+                if e.target_kind == "vst3_param" and e.points
+            }
+            for c in (*t.session_clips, *t.arrangement_only_clips):
+                for e in c.envelopes:
+                    if e.target_kind == "vst3_param" and e.points and not e.is_static_override:
+                        used_vkeys.add(e.param_name)
+            for inst in t_insts:
+                if inst.clip is not None:
+                    for e in inst.clip.envelopes:
+                        if e.target_kind == "vst3_param" and e.points and not e.is_static_override:
+                            used_vkeys.add(e.param_name)
+            if used_vkeys:
+                vst_params: list[Vst3ParameterPlan] = []
+                for vkey in sorted(used_vkeys):
+                    apvts_id = vkey.removeprefix("vst3:")
+                    spec = resolve_vst3_spec_by_apvts_id(pkind, apvts_id)
+                    if spec is None:
+                        continue
+                    vst_params.append(
+                        Vst3ParameterPlan(
+                            param_key=vkey,
+                            apvts_id=spec.apvts_id,
+                            vst3_param_id=spec.vst3_param_id,
+                            name=spec.display_name,
+                            value=resolve_vst3_param_baseline_norm(pkind, spec, out),
+                        )
+                    )
+                if vst_params:
+                    vst_param_tuple = tuple(vst_params)
+                    target_role = "instrument" if pkind == "deluge-synth" else "audioFX"
+                    t_devices = tuple(
+                        replace(d, vst3_parameters=vst_param_tuple)
+                        if d.device_type == "vst3" and d.device_role == target_role
+                        else d
+                        for d in t_devices
+                    )
+
         if t.track_type == "kit":
             children = _build_kit_child_track_plans(
                 parent_track_id=t.track_id,
@@ -1990,6 +2433,7 @@ def build_song_plan(
         final_tracks.append(
             replace(
                 t,
+                devices=t_devices,
                 arrangement_instances=t_insts,
                 envelopes=trk_envelopes,
                 child_tracks=children,
