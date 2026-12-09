@@ -295,6 +295,15 @@ class CompressorSpec:
 
 
 @dataclass(frozen=True)
+class StutterSpec:
+    """Stutter configuration attributes (`<stutter>`)."""
+
+    quantized: bool = True
+    reversed: bool = False
+    ping_pong: bool = False
+
+
+@dataclass(frozen=True)
 class ReverbSpec:
     """Song-level reverb configuration (`<reverb>`)."""
 
@@ -437,10 +446,12 @@ class OutputTrack:
     hpf_mode: str = "HPLadder"
     mod_fx_type: str = "none"
     filter_route: str = "H2L"
+    clipping_amount: int = 0
     sidechain_send: int = 0
     delay: DelaySpec | None = None
     sidechain: SidechainSpec | None = None
     audio_compressor: CompressorSpec | None = None
+    stutter: StutterSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -457,7 +468,6 @@ class SoundOutput(OutputTrack):
     mode: str = "subtractive"
     transpose: int = 0
     cents: int = 0
-    clipping_amount: int = 0
     sidechain_send: int = 0
     max_voices: int = 8
     osc1: OscSpec = field(default_factory=lambda: OscSpec(index=1))
@@ -640,3 +650,9 @@ class DelugeSong:
     arrangement_only_clips: tuple[SessionClip, ...] = ()
     warnings: tuple[ParseNotice, ...] = ()
     notices: tuple[ParseNotice, ...] = ()
+    lpf_mode: str = "24dB"
+    hpf_mode: str = "HPLadder"
+    filter_route: str = "H2L"
+    mod_fx_type: str = "none"
+    clipping_amount: int = 0
+    stutter: StutterSpec | None = None

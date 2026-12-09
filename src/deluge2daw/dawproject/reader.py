@@ -10,6 +10,7 @@ import zipfile
 
 from deluge2daw.semantics.ir_plan import (
     AudioClipPlan,
+    DevicePlan,
     EnvelopePlan,
     KitDrumPlan,
     MpePointPlan,
@@ -881,6 +882,82 @@ def _get_expected_drum_hits(clip: NoteClipPlan) -> dict[int, tuple[NotePlan, ...
     return clip.drum_audio_hits
 
 
+def _assert_channel_devices_match(
+    expected_devices: tuple[DevicePlan, ...],
+    read_devices: tuple[ReadDevice, ...],
+    archive_entries: tuple[str, ...],
+) -> None:
+    expected_vst3_ids = {d.device_id for d in expected_devices if d.device_type == "vst3"}
+    actual_vst3_list = [d.id for d in read_devices if d.device_tag == "Vst3Plugin"]
+    assert len(actual_vst3_list) == len(expected_vst3_ids) and set(actual_vst3_list) == expected_vst3_ids, (
+        f"Vst3Plugin ID mismatch: expected {sorted(expected_vst3_ids)}, got {sorted(actual_vst3_list)}"
+    )
+    expected_eq_ids = {d.device_id for d in expected_devices if d.device_type == "equalizer"}
+    actual_eq_list = [d.id for d in read_devices if d.device_tag == "Equalizer"]
+    assert len(actual_eq_list) == len(expected_eq_ids) and set(actual_eq_list) == expected_eq_ids, (
+        f"Equalizer ID mismatch: expected {sorted(expected_eq_ids)}, got {sorted(actual_eq_list)}"
+    )
+    expected_comp_ids = {d.device_id for d in expected_devices if d.device_type == "compressor"}
+    actual_comp_list = [d.id for d in read_devices if d.device_tag == "Compressor"]
+    assert len(actual_comp_list) == len(expected_comp_ids) and set(actual_comp_list) == expected_comp_ids, (
+        f"Compressor ID mismatch: expected {sorted(expected_comp_ids)}, got {sorted(actual_comp_list)}"
+    )
+
+    r_devs_by_id = {d.id: d for d in read_devices if d.id}
+    r_devs_by_tag = {d.device_tag: d for d in read_devices}
+    r_devs_by_tag_role = {(d.device_tag, d.device_role): d for d in read_devices}
+    for p_dev in expected_devices:
+        if p_dev.device_type == "vst3":
+            r_vst = (
+                r_devs_by_id.get(p_dev.device_id)
+                or r_devs_by_tag_role.get(("Vst3Plugin", p_dev.device_role))
+                or r_devs_by_tag.get("Vst3Plugin")
+            )
+            assert r_vst is not None, f"Missing Vst3Plugin device {p_dev.device_id!r}"
+            assert r_vst.device_name == p_dev.device_name
+            assert r_vst.device_role == p_dev.device_role
+            assert r_vst.enabled == p_dev.enabled
+            exp_display_name = str(p_dev.params.get("display_name", ""))
+            if exp_display_name:
+                assert r_vst.name == exp_display_name
+            assert r_vst.device_id == str(p_dev.params.get("device_id", ""))
+            assert r_vst.device_vendor == str(p_dev.params.get("device_vendor", ""))
+            assert r_vst.plugin_version == str(p_dev.params.get("plugin_version", ""))
+            exp_state_path = str(p_dev.params.get("state_path", ""))
+            assert r_vst.state_path == exp_state_path
+            assert r_vst.state_external == bool(p_dev.params.get("state_external", False))
+            if exp_state_path and not r_vst.state_external and archive_entries:
+                assert exp_state_path in archive_entries
+        elif p_dev.device_type == "equalizer":
+            r_eq = r_devs_by_id.get(p_dev.device_id) or r_devs_by_tag.get("Equalizer")
+            assert r_eq is not None
+            assert r_eq.device_name == p_dev.device_name
+            assert r_eq.device_role == "audioFX"
+            assert [b.band_type for b in r_eq.bands] == [
+                "lowShelf",
+                "highShelf",
+                "lowPass",
+                "highPass",
+            ]
+            assert abs(r_eq.bands[0].freq_hz - float(p_dev.params.get("low_shelf_freq_hz", 100.0))) <= 1e-4
+            assert abs(r_eq.bands[0].gain_db - float(p_dev.params.get("low_shelf_gain_db", 0.0))) <= 1e-4
+            assert abs(r_eq.bands[1].freq_hz - float(p_dev.params.get("high_shelf_freq_hz", 4000.0))) <= 1e-4
+            assert abs(r_eq.bands[1].gain_db - float(p_dev.params.get("high_shelf_gain_db", 0.0))) <= 1e-4
+            assert abs(r_eq.bands[2].freq_hz - float(p_dev.params.get("lpf_freq_hz", 20000.0))) <= 1e-4
+            assert abs(r_eq.bands[2].q - float(p_dev.params.get("lpf_q", 0.707))) <= 1e-4
+            assert abs(r_eq.bands[3].freq_hz - float(p_dev.params.get("hpf_freq_hz", 20.0))) <= 1e-4
+            assert abs(r_eq.bands[3].q - float(p_dev.params.get("hpf_q", 0.707))) <= 1e-4
+        elif p_dev.device_type == "compressor":
+            r_comp = r_devs_by_id.get(p_dev.device_id) or r_devs_by_tag.get("Compressor")
+            assert r_comp is not None
+            assert r_comp.device_name == p_dev.device_name
+            assert r_comp.device_role == "audioFX"
+            assert abs(r_comp.attack_sec - float(p_dev.params.get("attack_sec", 0.01))) <= 1e-5
+            assert abs(r_comp.ratio - float(p_dev.params.get("ratio", 4.0))) <= 1e-4
+            assert abs(r_comp.release_sec - float(p_dev.params.get("release_sec", 0.1))) <= 1e-5
+            assert abs(r_comp.threshold_db - float(p_dev.params.get("threshold_db", -18.0))) <= 1e-4
+
+
 def assert_song_plan_roundtrip(
     plan: SongPlan,
     read_proj: ReadDawProject,
@@ -896,6 +973,11 @@ def assert_song_plan_roundtrip(
 
     assert read_proj.master_track is not None
     assert read_proj.master_track.role == "master"
+    _assert_channel_devices_match(
+        plan.devices,
+        read_proj.master_track.devices,
+        read_proj.archive_entries,
+    )
 
     assert len(read_proj.tracks) == len(plan.tracks)
     assert len(read_proj.return_tracks) >= len(plan.return_tracks)
@@ -919,53 +1001,11 @@ def assert_song_plan_roundtrip(
         assert abs(r_trk.pan_norm - p_trk.pan_norm) <= 1e-6
 
         # Verify instrument & audioFX devices (<Vst3Plugin>, <Equalizer>, <Compressor>) on track channel
-        r_devs_by_tag = {d.device_tag: d for d in r_trk.devices}
-        for p_dev in p_trk.devices:
-            if p_dev.device_type == "vst3":
-                assert "Vst3Plugin" in r_devs_by_tag
-                r_vst = r_devs_by_tag["Vst3Plugin"]
-                assert r_vst.device_name == p_dev.device_name
-                assert r_vst.device_role == p_dev.device_role
-                assert r_vst.enabled == p_dev.enabled
-                exp_display_name = str(p_dev.params.get("display_name", ""))
-                if exp_display_name:
-                    assert r_vst.name == exp_display_name
-                assert r_vst.device_id == str(p_dev.params.get("device_id", ""))
-                assert r_vst.device_vendor == str(p_dev.params.get("device_vendor", ""))
-                assert r_vst.plugin_version == str(p_dev.params.get("plugin_version", ""))
-                exp_state_path = str(p_dev.params.get("state_path", ""))
-                assert r_vst.state_path == exp_state_path
-                assert r_vst.state_external == bool(p_dev.params.get("state_external", False))
-                if exp_state_path and not r_vst.state_external and read_proj.archive_entries:
-                    assert exp_state_path in read_proj.archive_entries
-            elif p_dev.device_type == "equalizer":
-                assert "Equalizer" in r_devs_by_tag
-                r_eq = r_devs_by_tag["Equalizer"]
-                assert r_eq.device_name == p_dev.device_name
-                assert r_eq.device_role == "audioFX"
-                assert [b.band_type for b in r_eq.bands] == [
-                    "lowShelf",
-                    "highShelf",
-                    "lowPass",
-                    "highPass",
-                ]
-                assert abs(r_eq.bands[0].freq_hz - float(p_dev.params.get("low_shelf_freq_hz", 100.0))) <= 1e-4
-                assert abs(r_eq.bands[0].gain_db - float(p_dev.params.get("low_shelf_gain_db", 0.0))) <= 1e-4
-                assert abs(r_eq.bands[1].freq_hz - float(p_dev.params.get("high_shelf_freq_hz", 4000.0))) <= 1e-4
-                assert abs(r_eq.bands[1].gain_db - float(p_dev.params.get("high_shelf_gain_db", 0.0))) <= 1e-4
-                assert abs(r_eq.bands[2].freq_hz - float(p_dev.params.get("lpf_freq_hz", 20000.0))) <= 1e-4
-                assert abs(r_eq.bands[2].q - float(p_dev.params.get("lpf_q", 0.707))) <= 1e-4
-                assert abs(r_eq.bands[3].freq_hz - float(p_dev.params.get("hpf_freq_hz", 20.0))) <= 1e-4
-                assert abs(r_eq.bands[3].q - float(p_dev.params.get("hpf_q", 0.707))) <= 1e-4
-            elif p_dev.device_type == "compressor":
-                assert "Compressor" in r_devs_by_tag
-                r_comp = r_devs_by_tag["Compressor"]
-                assert r_comp.device_name == p_dev.device_name
-                assert r_comp.device_role == "audioFX"
-                assert abs(r_comp.attack_sec - float(p_dev.params.get("attack_sec", 0.01))) <= 1e-5
-                assert abs(r_comp.ratio - float(p_dev.params.get("ratio", 4.0))) <= 1e-4
-                assert abs(r_comp.release_sec - float(p_dev.params.get("release_sec", 0.1))) <= 1e-5
-                assert abs(r_comp.threshold_db - float(p_dev.params.get("threshold_db", -18.0))) <= 1e-4
+        _assert_channel_devices_match(
+            p_trk.devices,
+            r_trk.devices,
+            read_proj.archive_entries,
+        )
 
         # Verify <Sends> on track channel
         r_sends_by_dest = {s.destination: s for s in r_trk.sends}

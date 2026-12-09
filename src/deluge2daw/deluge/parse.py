@@ -49,6 +49,7 @@ from deluge2daw.deluge.ir import (
     SessionClip,
     SidechainSpec,
     SoundOutput,
+    StutterSpec,
     SynthDrum,
     UnisonSpec,
 )
@@ -413,6 +414,16 @@ def _parse_compressor(elem: ET.Element | None) -> CompressorSpec | None:
     )
 
 
+def _parse_stutter(elem: ET.Element | None) -> StutterSpec | None:
+    if elem is None:
+        return None
+    return StutterSpec(
+        quantized=get_bool(elem, "quantized", True),
+        reversed=get_bool(elem, "reverse", False, aliases=("reversed",)),
+        ping_pong=get_bool(elem, "pingPong", False),
+    )
+
+
 def _find_first(elem: ET.Element, *tags: str) -> ET.Element | None:
     for tag in tags:
         found = elem.find(tag)
@@ -716,6 +727,7 @@ def _parse_output_element(elem: ET.Element, output_index: int) -> OutputTrack | 
     hpf_mode = get_tag_or_attr(elem, "hpfMode", "HPLadder") or "HPLadder"
     mod_fx_type = get_tag_or_attr(elem, "modFXType", "none") or "none"
     filter_route = get_tag_or_attr(elem, "filterRoute", "H2L") or "H2L"
+    clipping_amount = get_int(elem, "clippingAmount", 0)
     delay = _parse_delay(elem.find("delay"))
     sidechain = _parse_sidechain(_find_first(elem, "sidechain", "compressor"))
     audio_comp = _parse_compressor(elem.find("audioCompressor"))
@@ -726,6 +738,7 @@ def _parse_output_element(elem: ET.Element, output_index: int) -> OutputTrack | 
             or get_tag_or_attr(comp_elem, "ratio") is not None
         ):
             audio_comp = _parse_compressor(comp_elem)
+    stutter = _parse_stutter(elem.find("stutter"))
     sidechain_send = get_int(elem, "sideChainSend", 0, aliases=("sidechainSend",))
     default_params, patch_cables = _parse_params_block(elem.find("defaultParams"))
     if not patch_cables and elem.find("patchCables") is not None:
@@ -760,9 +773,11 @@ def _parse_output_element(elem: ET.Element, output_index: int) -> OutputTrack | 
             hpf_mode=hpf_mode,
             mod_fx_type=mod_fx_type,
             filter_route=filter_route,
+            clipping_amount=clipping_amount,
             delay=delay,
             sidechain=sidechain,
             audio_compressor=audio_comp,
+            stutter=stutter,
             preset_name=preset_name,
             preset_folder=preset_folder,
             preset_slot=preset_slot,
@@ -772,7 +787,6 @@ def _parse_output_element(elem: ET.Element, output_index: int) -> OutputTrack | 
             mode=get_tag_or_attr(elem, "mode", "subtractive") or "subtractive",
             transpose=get_int(elem, "transpose", 0),
             cents=get_int(elem, "cents", 0),
-            clipping_amount=get_int(elem, "clippingAmount", 0),
             sidechain_send=sidechain_send,
             max_voices=get_int(elem, "maxVoices", 8),
             osc1=_parse_osc(elem.find("osc1"), index=1, default_type="saw"),
@@ -819,10 +833,12 @@ def _parse_output_element(elem: ET.Element, output_index: int) -> OutputTrack | 
             hpf_mode=hpf_mode,
             mod_fx_type=mod_fx_type,
             filter_route=filter_route,
+            clipping_amount=clipping_amount,
             sidechain_send=sidechain_send,
             delay=delay,
             sidechain=sidechain,
             audio_compressor=audio_comp,
+            stutter=stutter,
             preset_name=preset_name,
             preset_folder=preset_folder,
             preset_slot=preset_slot,
@@ -847,10 +863,12 @@ def _parse_output_element(elem: ET.Element, output_index: int) -> OutputTrack | 
             hpf_mode=hpf_mode,
             mod_fx_type=mod_fx_type,
             filter_route=filter_route,
+            clipping_amount=clipping_amount,
             sidechain_send=sidechain_send,
             delay=delay,
             sidechain=sidechain,
             audio_compressor=audio_comp,
+            stutter=stutter,
             mode=get_tag_or_attr(elem, "mode", "Sampler") or "Sampler",
             input_channel=get_tag_or_attr(elem, "inputChannel", "left") or "left",
             output_recording_index=get_int(elem, "outputRecordingIndex", 0),
@@ -1465,6 +1483,12 @@ def parse_song_xml(
             or get_tag_or_attr(song_comp_el, "ratio") is not None
         ):
             comp_spec = _parse_compressor(song_comp_el)
+    stutter_spec = _parse_stutter(root.find("stutter"))
+    song_lpf_mode = get_tag_or_attr(root, "lpfMode", "24dB") or "24dB"
+    song_hpf_mode = get_tag_or_attr(root, "hpfMode", "HPLadder") or "HPLadder"
+    song_filter_route = get_tag_or_attr(root, "filterRoute", "H2L") or "H2L"
+    song_mod_fx_type = get_tag_or_attr(root, "modFXType", "none") or "none"
+    song_clipping_amount = get_int(root, "clippingAmount", 0)
 
     song_params, _ = _parse_params_block(root.find("songParams"))
     song_params_tempo_bpm: float | None = None
@@ -1565,6 +1589,12 @@ def parse_song_xml(
         arrangement_only_clips=bound_arr,
         warnings=notices.warnings,
         notices=notices.notices,
+        lpf_mode=song_lpf_mode,
+        hpf_mode=song_hpf_mode,
+        filter_route=song_filter_route,
+        mod_fx_type=song_mod_fx_type,
+        clipping_amount=song_clipping_amount,
+        stutter=stutter_spec,
     )
 
 

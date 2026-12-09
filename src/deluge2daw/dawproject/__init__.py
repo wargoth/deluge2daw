@@ -52,6 +52,10 @@ from deluge2daw.dawproject.validate import (
     validate_project_xml,
 )
 from deluge2daw.dawproject.vstpreset import (
+    DELUGE_FX_COMPONENT_CID,
+    DELUGE_FX_NAME,
+    DELUGE_FX_VENDOR,
+    DELUGE_FX_VERSION,
     DELUGE_SYNTH_COMPONENT_CID,
     DELUGE_SYNTH_NAME,
     DELUGE_SYNTH_VENDOR,
@@ -67,6 +71,10 @@ from deluge2daw.dawproject.vstpreset import (
 __all__ = [
     "APPLICATION_NAME",
     "DAWPROJECT_VERSION",
+    "DELUGE_FX_COMPONENT_CID",
+    "DELUGE_FX_NAME",
+    "DELUGE_FX_VENDOR",
+    "DELUGE_FX_VERSION",
     "DELUGE_SYNTH_COMPONENT_CID",
     "DELUGE_SYNTH_NAME",
     "DELUGE_SYNTH_VENDOR",

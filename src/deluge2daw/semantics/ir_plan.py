@@ -393,6 +393,7 @@ class SongPlan:
     arranger_loop_end_beats: float = 0.0
     kit_mode: str = "both"
     synth_plugin: str = "deluge-vst"
+    fx_plugin: str = "deluge-fx"
     bundle_audio: bool = True
     tracks: tuple[TrackPlan, ...] = ()
     scenes: tuple[ScenePlan, ...] = ()

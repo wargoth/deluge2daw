@@ -20,6 +20,7 @@ K = TypeVar("K", int, str)
 
 VALID_KIT_MODES = ("both", "group-audio", "group-notes")
 VALID_SYNTH_PLUGINS: tuple[str, ...] = ("deluge-vst", "none")
+VALID_FX_PLUGINS: tuple[str, ...] = ("deluge-fx", "native")
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class SemanticPolicy:
     fill_mode: str = "companion-clip"  # "companion-clip" | "fill-scene" ("scene") | "omit"
     kit_mode: str = "both"  # "both" | "group-audio" | "group-notes"
     synth_plugin: str = "deluge-vst"  # "deluge-vst" | "none"
+    fx_plugin: str = "deluge-fx"  # "deluge-fx" | "native"
     bundle_audio: bool = True
     max_unroll_bars: int = MAX_UNROLL_BARS_DEFAULT
     choke_truncate_enabled: bool = True
@@ -54,6 +56,11 @@ class SemanticPolicy:
         if sp not in VALID_SYNTH_PLUGINS:
             raise ValueError(
                 f"Unsupported synth_plugin {self.synth_plugin!r}; expected one of {VALID_SYNTH_PLUGINS}"
+            )
+        fp = (self.fx_plugin or "deluge-fx").strip().lower()
+        if fp not in VALID_FX_PLUGINS:
+            raise ValueError(
+                f"Unsupported fx_plugin {self.fx_plugin!r}; expected one of {VALID_FX_PLUGINS}"
             )
 
 

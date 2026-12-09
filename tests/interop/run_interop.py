@@ -30,7 +30,7 @@ from deluge2daw.dawproject import (  # noqa: E402
 )
 from deluge2daw.deluge import parse_song_file  # noqa: E402
 from deluge2daw.schema import METADATA_XSD, PROJECT_XSD  # noqa: E402
-from deluge2daw.semantics import build_song_plan  # noqa: E402
+from deluge2daw.semantics import VALID_FX_PLUGINS, build_song_plan  # noqa: E402
 
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 SYNTHETIC_DIR = FIXTURES_DIR / "synthetic"
@@ -146,7 +146,7 @@ def _check_dawvert(dawvert_cmd: str | None, zip_path: Path, out_path: Path, out_
     return "PASS" if (res.returncode == 0 and out_path.exists()) else "FAIL"
 
 
-def run_interop_matrix() -> tuple[list[FixtureInteropRow], dict[str, str]]:
+def run_interop_matrix(*, fx_plugin: str = "deluge-fx") -> tuple[list[FixtureInteropRow], dict[str, str]]:
     """Run all configured interop checks across the 20 synthetic and real fixtures."""
     xmllint_bin = os.environ.get("XMLLINT") or shutil.which("xmllint")
     dawvert_cmd = _find_dawvert_cmd()
@@ -187,7 +187,12 @@ def run_interop_matrix() -> tuple[list[FixtureInteropRow], dict[str, str]]:
         tmp_dir = Path(tmp_str)
         for category, xml_path in fixtures:
             song = parse_song_file(xml_path)
-            plan = build_song_plan(song, sd_root=SD_ROOT_DIR, title=xml_path.stem)
+            plan = build_song_plan(
+                song,
+                sd_root=SD_ROOT_DIR,
+                title=xml_path.stem,
+                fx_plugin=fx_plugin,
+            )
             out_zip = tmp_dir / f"{category}_{xml_path.stem}.dawproject"
             write_dawproject(plan, out_zip)
 
@@ -285,13 +290,19 @@ def render_results_markdown(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run deluge2daw interop verification matrix.")
     parser.add_argument(
+        "--fx-plugin",
+        choices=VALID_FX_PLUGINS,
+        default="deluge-fx",
+        help="GlobalEffectable FX mode to test across the interop matrix (default: deluge-fx).",
+    )
+    parser.add_argument(
         "--write-results",
         action="store_true",
         help="Write the Markdown report to tests/interop/RESULTS.md",
     )
     args = parser.parse_args(argv)
 
-    rows, tool_versions = run_interop_matrix()
+    rows, tool_versions = run_interop_matrix(fx_plugin=args.fx_plugin)
     md = render_results_markdown(rows, tool_versions)
     print(md)
 

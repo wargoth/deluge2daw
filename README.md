@@ -32,6 +32,7 @@ python3 -m deluge2daw path/to/SONG.XML -o path/to/output.dawproject
 | `--sd-root <DIR>` | Auto-detected | Set the Deluge SD root directory. If `SONG.XML` is in `SONGS/`, the parent of `SONGS/` is the default. |
 | `--kit-mode {both,group-audio,group-notes}` | `both` | Select the kit structure: audio child tracks, a MIDI notes child track, or both. |
 | `--synth-plugin {deluge-vst,none}` | `deluge-vst` | Map synth tracks to `DelugeSynth` VST3 with embedded `.vstpreset` files, or `none` for silent notes tracks with DAWproject EQ/Comp/sends. |
+| `--fx-plugin {deluge-fx,native}` | `deluge-fx` | Map non-neutral Audio/Kit/Master (and silent-synth) FX chains to `DelugeFX` VST3 with embedded `.vstpreset` files, or `native` for DAWproject EQ/Comp/return sends. |
 | `--prob-mode {keep,seed}` | `keep` | Keep probabilistic notes at 100% or expand 8 bars with a deterministic PRNG seed. |
 | `--prob-seed <INT>` | `0` | Set the integer seed for `--prob-mode seed`. |
 | `--fill-mode {companion-clip,fill-scene,omit}` | `companion-clip` | Emit disabled companion clips, add a `[FILL]` scene, or omit `FILL` notes. |
@@ -48,7 +49,7 @@ python3 -m deluge2daw path/to/SONG.XML -o path/to/output.dawproject
 - **Synths (`SoundOutput`)**: By default (`--synth-plugin deluge-vst`), synth tracks attach a `DelugeSynth` `<Vst3Plugin>` instrument with an embedded `plugins/<id>.vstpreset` state file and neutral channel mixer/FX (avoiding double-processing). Use `--synth-plugin none` for silent `notes` tracks with DAWproject EQ/Comp/sends. `conversion-report.md` lists the oscillator, filter, ADSR, and arpeggiator values.
 - **Kits (`KitOutput`)**: In `both` mode, a group track holds one audio child track per sample drum and one muted `notes` child track (`key = 36 + drumIndex`). Overlapping hits on `polyphonic="choke"` drums are truncated.
 - **Audio Clips (`AudioOutput`)**: Audio clips use `<Warps>` in beats mapped to sample time in seconds. AIFF files are converted to WAV, and reversed clips render a reversed WAV file.
-- **Devices and Sends**: Non-neutral EQ and filters map to `<Equalizer>`. Non-neutral compressor settings map to `<Compressor>`. Non-neutral reverb and delay sends route to effect return tracks.
+- **Devices and Sends**: By default (`--fx-plugin deluge-fx`), non-neutral FX chains on audio tracks, kit buses, master, and silent-synth tracks (`--synth-plugin none`) map to `DelugeFX` `<Vst3Plugin>` instances without duplicating EQ/Comp/sends. With `--fx-plugin native`, non-neutral EQ/filters map to `<Equalizer>`, compressor settings map to `<Compressor>`, and reverb/delay sends route to effect return tracks.
 
 ## 4. Verification
 

@@ -24,6 +24,7 @@ from deluge2daw.semantics.ir_plan import (
     TrackPlan,
 )
 from deluge2daw.semantics.policy import (
+    VALID_FX_PLUGINS,
     VALID_KIT_MODES,
     VALID_SYNTH_PLUGINS,
     SemanticPolicy,
@@ -94,6 +95,7 @@ from deluge2daw.semantics.unroll import (
 __all__ = [
     "DEFAULT_SECTION_COLOURS",
     "MAX_UNROLL_BARS_DEFAULT",
+    "VALID_FX_PLUGINS",
     "VALID_KIT_MODES",
     "VALID_SYNTH_PLUGINS",
     "WHITE_CLIP_COLOUR_HEX",

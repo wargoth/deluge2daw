@@ -15,6 +15,7 @@ from deluge2daw.deluge.ir import (
 from deluge2daw.semantics.ir_plan import (
     AudioClipPlan,
     ConversionNotice,
+    DevicePlan,
     NoteClipPlan,
     SongPlan,
     TrackPlan,
@@ -95,7 +96,10 @@ def _format_scale_summary(
 
 def _format_dawproject_structure(track: TrackPlan, kit_mode: str) -> str:
     if track.track_type == "sound":
-        if any(d.device_type == "vst3" for d in track.devices):
+        if any(
+            d.device_type == "vst3" and d.device_role == "instrument"
+            for d in track.devices
+        ):
             return "Track[contentType=notes] / Channel[role=regular] (DelugeSynth VST3)"
         return "Track[contentType=notes] / Channel[role=regular] (silent notes track)"
     if track.track_type == "kit":
@@ -116,11 +120,11 @@ def _format_dawproject_structure(track: TrackPlan, kit_mode: str) -> str:
     return f"Track[contentType={track.content_type}] / Channel[role=regular]"
 
 
-def _format_track_devices(track: TrackPlan) -> str:
-    if not track.devices:
+def _format_device_list(devices: tuple[DevicePlan, ...]) -> str:
+    if not devices:
         return "None"
     parts: list[str] = []
-    for dev in track.devices:
+    for dev in devices:
         if dev.device_type == "equalizer":
             bands: list[str] = []
             if dev.params.get("low_shelf_enabled"):
@@ -147,6 +151,10 @@ def _format_track_devices(track: TrackPlan) -> str:
         else:
             parts.append(dev.device_name or dev.device_type)
     return ", ".join(parts)
+
+
+def _format_track_devices(track: TrackPlan) -> str:
+    return _format_device_list(track.devices)
 
 
 def _format_track_sends(track: TrackPlan) -> str:
@@ -272,7 +280,11 @@ def _format_arp_summary(arp: ArpSpec | None) -> str:
 def categorize_notice(notice: ConversionNotice) -> str:
     """Assign a `ConversionNotice` to one of the 5 report notice categories."""
     code = (notice.code or "").upper()
-    if code in ("DELUGE_VST_SYNTH_MAPPED", "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED"):
+    if code in (
+        "DELUGE_VST_SYNTH_MAPPED",
+        "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED",
+        "DELUGE_FX_MAPPED",
+    ):
         return "Approximations & Instrument Mapping"
     if "SAMPLE" in code or "AUDIO" in code:
         return "Missing Samples & Audio"
@@ -355,6 +367,7 @@ def render_conversion_report(
         f"| **Kit Mode / Audio Bundling** | `kit_mode={plan.kit_mode}`, `bundle_audio={plan.bundle_audio}` |"
     )
     lines.append(f"| **Synth Plugin** | `synth_plugin={plan.synth_plugin}` |")
+    lines.append(f"| **FX Plugin** | `fx_plugin={plan.fx_plugin}` |")
     lines.append("")
 
     # ------------------------------------------------------------------
@@ -399,7 +412,7 @@ def render_conversion_report(
             f"{_md_cell(_format_track_devices(ret_trk))} | None | N/A (return bus) |"
         )
     if plan.devices:
-        master_devs = ", ".join(d.device_name or d.device_type for d in plan.devices)
+        master_devs = _format_device_list(plan.devices)
         lines.append(
             f"| `master` | Master | `master` | Track / Channel[role=master] | {_md_cell(master_devs)} | None | N/A |"
         )

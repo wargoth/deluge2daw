@@ -73,7 +73,7 @@ def test_ws51_parameter_scaling_formulas_hz_db_q_and_semitones() -> None:
 def test_ws51_neutral_track_emits_no_devices() -> None:
     """Verify a neutral track (no active EQ/filter/compressor) emits no <Devices> element."""
     song = parse_song_file(SYNTHETIC_DIR / "02_notedata_lift_22hex.xml")
-    plan = build_song_plan(song, policy=SemanticPolicy(synth_plugin="none"))
+    plan = build_song_plan(song, policy=SemanticPolicy(synth_plugin="none", fx_plugin="native"))
     assert len(plan.tracks[0].devices) == 0
 
     proj_el, _ = build_project_element(plan)
@@ -115,7 +115,9 @@ def test_ws51_equalizer_four_bands_sequence_order_and_xsd() -> None:
     </sessionClips>
 </song>"""
     song = parse_song_xml(xml)
-    plan = build_song_plan(song, policy=SemanticPolicy(synth_plugin="none"), title="EQ Test")
+    plan = build_song_plan(
+        song, policy=SemanticPolicy(synth_plugin="none", fx_plugin="native"), title="EQ Test"
+    )
 
     proj_el, alloc = build_project_element(plan)
     proj_xml = serialize_xml_element(proj_el)
@@ -220,7 +222,9 @@ def test_ws52_compressor_element_sequence_and_negative_xsd_mutations() -> None:
 </song>"""
     song = parse_song_xml(xml)
     plan = build_song_plan(
-        song, policy=SemanticPolicy(synth_plugin="none"), title="Compressor Test"
+        song,
+        policy=SemanticPolicy(synth_plugin="none", fx_plugin="native"),
+        title="Compressor Test",
     )
 
     assert any(n.code == "SIDECHAIN_ROUTING_UNSUPPORTED" for n in plan.notices)
@@ -328,7 +332,9 @@ def test_ws52_reverb_and_delay_return_tracks_and_sends_sequence() -> None:
 </song>"""
     song = parse_song_xml(xml)
     plan = build_song_plan(
-        song, policy=SemanticPolicy(synth_plugin="none"), title="Reverb Delay Sends"
+        song,
+        policy=SemanticPolicy(synth_plugin="none", fx_plugin="native"),
+        title="Reverb Delay Sends",
     )
 
     assert len(plan.return_tracks) == 2
@@ -460,7 +466,7 @@ def test_ws53_parameter_automation_hold_vs_linear_and_unmapped_notices() -> None
     song = parse_song_xml(xml)
     plan = build_song_plan(
         song,
-        policy=SemanticPolicy(synth_plugin="none"),
+        policy=SemanticPolicy(synth_plugin="none", fx_plugin="native"),
         sd_root=SD_ROOT_DIR,
         title="Automation Test",
     )
@@ -538,7 +544,9 @@ def test_ws5_synthetic_fixture_09_equalizer_and_multi_clip_arrangement_automatio
     """Verify synthetic fixture 09 attaches <Equalizer> and emits arrangement <Points> for multi-clip param diffs."""
     song = parse_song_file(SYNTHETIC_DIR / "09_synth_multi_clip_params_and_mpe.xml")
     plan = build_song_plan(
-        song, policy=SemanticPolicy(synth_plugin="none"), title="Fixture 09 WS5"
+        song,
+        policy=SemanticPolicy(synth_plugin="none", fx_plugin="native"),
+        title="Fixture 09 WS5",
     )
 
     proj_xml = build_project_xml(plan)
@@ -583,7 +591,9 @@ def test_ws5_real_fixture_modulation_song_devices_sends_and_roundtrip(tmp_path: 
     """Verify MODULATION_SONG.xml maps Equalizers, Compressor (sidechain), Reverb & Delay returns/sends, and passes XSD."""
     song = parse_song_file(REAL_DIR / "MODULATION_SONG.xml")
     plan = build_song_plan(
-        song, policy=SemanticPolicy(synth_plugin="none"), title="MODULATION_SONG"
+        song,
+        policy=SemanticPolicy(synth_plugin="none", fx_plugin="native"),
+        title="MODULATION_SONG",
     )
 
     out_zip = write_dawproject(plan, tmp_path / "MODULATION_SONG.dawproject")

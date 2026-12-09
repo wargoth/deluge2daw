@@ -876,7 +876,7 @@ def _build_vst3_plugin_element(
     """Build a `<Vst3Plugin>` element in strict `Project.xsd` (`device` -> `plugin` -> `vst3Plugin`) sequence."""
     dev_id = ids.get_or_allocate(
         "device",
-        f"{owner_key}:vst3",
+        f"{owner_key}:vst3:{dev.device_role}:{dev.device_id}",
         candidate=dev.device_id or f"{owner_key}_synth",
         kind="device",
     )
@@ -902,7 +902,7 @@ def _build_vst3_plugin_element(
     vst_el = ET.Element("Vst3Plugin", attrs)
 
     # Project.xsd device sequence: Parameters (omitted), Enabled, State
-    en_id = ids.param_id(owner_key, "vst3_enabled", candidate=f"{dev_id}_enabled")
+    en_id = ids.param_id(owner_key, f"{dev_id}_enabled", candidate=f"{dev_id}_enabled")
     ET.SubElement(
         vst_el,
         "Enabled",
@@ -931,9 +931,10 @@ def _append_channel_devices(
     owner_key: str,
     ids: IdAllocator,
 ) -> None:
-    """Append `<Devices>` emitting `vst3` instruments first, then `equalizer`, then `compressor`."""
+    """Append `<Devices>` emitting `vst3` instruments first, `vst3` audioFX next, then `equalizer`, then `compressor`."""
     ordered = (
-        *(d for d in devices if d.device_type == "vst3"),
+        *(d for d in devices if d.device_type == "vst3" and d.device_role == "instrument"),
+        *(d for d in devices if d.device_type == "vst3" and d.device_role != "instrument"),
         *(d for d in devices if d.device_type == "equalizer"),
         *(d for d in devices if d.device_type == "compressor"),
     )

@@ -14,6 +14,7 @@ from deluge2daw.dawproject.validate import validate_dawproject_zip
 from deluge2daw.deluge.parse import parse_song_file
 from deluge2daw.report import default_report_path, write_conversion_report
 from deluge2daw.semantics.policy import (
+    VALID_FX_PLUGINS,
     VALID_KIT_MODES,
     VALID_SYNTH_PLUGINS,
     SemanticPolicy,
@@ -88,6 +89,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help=(
             "Synth instrument mapping mode: 'deluge-vst' embeds DelugeSynth VST3 presets "
             "(default), or 'none' for silent notes tracks with DAWproject EQ/Comp/sends."
+        ),
+    )
+    parser.add_argument(
+        "--fx-plugin",
+        dest="fx_plugin",
+        choices=VALID_FX_PLUGINS,
+        default="deluge-fx",
+        help=(
+            "GlobalEffectable FX mapping mode: 'deluge-fx' embeds DelugeFX VST3 presets "
+            "for non-neutral Audio/Kit/Master/silent-Synth tracks (default), or 'native' "
+            "for DAWproject Equalizer/Compressor/return sends."
         ),
     )
     parser.add_argument(
@@ -238,6 +250,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         fill_mode=args.fill_mode,
         kit_mode=args.kit_mode,
         synth_plugin=args.synth_plugin,
+        fx_plugin=args.fx_plugin,
         bundle_audio=bool(args.bundle_audio),
         max_unroll_bars=args.max_unroll_bars,
     )
@@ -250,6 +263,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             title=song_path.stem,
             kit_mode=args.kit_mode,
             synth_plugin=args.synth_plugin,
+            fx_plugin=args.fx_plugin,
             bundle_audio=bool(args.bundle_audio),
         )
         write_dawproject(

@@ -705,6 +705,7 @@ def test_ws61_arg_parser_defaults() -> None:
     assert parsed.sd_root is None
     assert parsed.kit_mode == "both"
     assert parsed.synth_plugin == "deluge-vst"
+    assert parsed.fx_plugin == "deluge-fx"
     assert parsed.prob_mode == "keep"
     assert parsed.prob_seed == 0
     assert parsed.fill_mode == "companion-clip"
@@ -760,6 +761,8 @@ def test_ws61_cli_synth_plugin_modes(tmp_path: Path) -> None:
                 str(out_none),
                 "--synth-plugin",
                 "none",
+                "--fx-plugin",
+                "native",
                 "--validate",
             ]
         )

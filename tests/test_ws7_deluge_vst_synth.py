@@ -691,9 +691,9 @@ def test_ws7_ws1_sample_osc_notice() -> None:
 
 
 def test_ws7_ws1_modulation_song_deluge_vst_and_kit_comp_untouched() -> None:
-    """MODULATION_SONG.xml: t0/t1 get DelugeSynth VST3 & no EQ/returns, while t2 Synth Kit keeps Compressor."""
+    """MODULATION_SONG.xml: t0/t1 get DelugeSynth VST3 & no EQ/returns, while t2 Synth Kit keeps Compressor under fx_plugin='native'."""
     song = parse_song_file(REAL_DIR / "MODULATION_SONG.xml")
-    plan = build_song_plan(song, title="MODULATION_SONG")
+    plan = build_song_plan(song, title="MODULATION_SONG", fx_plugin="native")
 
     assert plan.synth_plugin == "deluge-vst"
     assert len(plan.tracks) == 3
@@ -827,11 +827,15 @@ def test_ws7_ws1_track_level_active_params_unmapped_automation_with_clips() -> N
 
 
 def test_ws7_ws1_synth_plugin_none_preserves_legacy_behavior() -> None:
-    """Verify synth_plugin='none' preserves legacy silent-synth + Equalizer/Compressor/Send behavior."""
+    """Verify synth_plugin='none' + fx_plugin='native' preserves legacy silent-synth + Equalizer/Compressor/Send behavior."""
     song = parse_song_file(REAL_DIR / "MODULATION_SONG.xml")
-    plan_kwarg = build_song_plan(song, title="MODULATION_SONG", synth_plugin="none")
+    plan_kwarg = build_song_plan(
+        song, title="MODULATION_SONG", synth_plugin="none", fx_plugin="native"
+    )
     plan_policy = build_song_plan(
-        song, policy=SemanticPolicy(synth_plugin="none"), title="MODULATION_SONG"
+        song,
+        policy=SemanticPolicy(synth_plugin="none", fx_plugin="native"),
+        title="MODULATION_SONG",
     )
 
     for plan in (plan_kwarg, plan_policy):
@@ -864,6 +868,7 @@ def test_ws7_ws2_all_synthetic_fixtures_xsd_and_roundtrip(
         sd_root=SD_ROOT_DIR,
         title=fixture_path.stem,
         synth_plugin=synth_plugin,
+        fx_plugin="native" if synth_plugin == "none" else "deluge-fx",
     )
     out_zip = tmp_path / f"{fixture_path.stem}_{synth_plugin}.dawproject"
     write_dawproject(plan, out_zip)
@@ -1128,7 +1133,9 @@ def test_ws7_ws2_report_deluge_vst_formatting_and_notices() -> None:
     )
 
     # Legacy none mode preserves silent notes track wording
-    plan_none = build_song_plan(song, title="MODULATION_SONG", synth_plugin="none")
+    plan_none = build_song_plan(
+        song, title="MODULATION_SONG", synth_plugin="none", fx_plugin="native"
+    )
     md_none = render_conversion_report(plan_none, song=song)
     assert "synth_plugin=none" in md_none
     assert "(silent notes track)" in md_none
@@ -1215,6 +1222,8 @@ def test_ws7_ws4_real_deluge_synth_vst3_loads_and_renders_all_presets(tmp_path: 
         out_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(daw_zip, "r") as zf:
             for ps in plan.plugin_states:
+                if ps.class_id != DELUGE_SYNTH_COMPONENT_CID:
+                    continue
                 preset_root = ET.fromstring(ps.state_xml)
                 expected_patch_name = preset_root.attrib["patchName"]
                 sound_el = preset_root.find("sound")

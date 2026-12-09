@@ -607,9 +607,9 @@ def test_ws2_synthetic_fixture_08_kit_drumindex_choke_and_diffs() -> None:
 
 
 def test_ws2_synthetic_fixture_09_multi_clip_params_arp_and_mpe() -> None:
-    """Verify fixture 09 (multi-clip soundParams/arp diffs, clip CC1 yExpression, per-note MPE) in legacy none mode."""
+    """Verify fixture 09 (multi-clip soundParams/arp diffs, clip CC1 yExpression, per-note MPE) in legacy none/native mode."""
     song = parse_song_file(SYNTHETIC_DIR / "09_synth_multi_clip_params_and_mpe.xml")
-    plan = build_song_plan(song, synth_plugin="none")
+    plan = build_song_plan(song, synth_plugin="none", fx_plugin="native")
     _assert_song_plan_invariants(plan)
 
     trk = plan.tracks[0]
