@@ -1288,14 +1288,20 @@ def _build_track_arrangement_envelopes(
 
         has_static_diff = any(
             any(
-                e.is_static_override and e.param_name == canon_name
+                e.is_static_override
+                and e.target_kind == "static_diff"
+                and e.param_name == canon_name
+                and e.points
                 for e in c.envelopes
             )
             for c in all_clips
         ) or any(
             inst.clip is not None
             and any(
-                e.is_static_override and e.param_name == canon_name
+                e.is_static_override
+                and e.target_kind == "static_diff"
+                and e.param_name == canon_name
+                and e.points
                 for e in inst.clip.envelopes
             )
             for inst in arrangement_instances
@@ -1341,7 +1347,10 @@ def _build_track_arrangement_envelopes(
                     diff_envs = [
                         e
                         for e in inst.clip.envelopes
-                        if e.is_static_override and e.param_name == canon_name and e.points
+                        if e.is_static_override
+                        and e.target_kind == "static_diff"
+                        and e.param_name == canon_name
+                        and e.points
                     ]
                     if diff_envs:
                         d_pt = diff_envs[0].points[0]
@@ -1382,7 +1391,10 @@ def _build_track_arrangement_envelopes(
                 diff_envs = [
                     e
                     for e in c.envelopes
-                    if e.is_static_override and e.param_name == canon_name and e.points
+                    if e.is_static_override
+                    and e.target_kind == "static_diff"
+                    and e.param_name == canon_name
+                    and e.points
                 ]
                 if diff_envs:
                     pts.append(diff_envs[0].points[0])

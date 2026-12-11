@@ -19,6 +19,7 @@ from deluge2daw.semantics.ir_plan import (
     SongPlan,
     TrackPlan,
 )
+from deluge2daw.semantics.policy import compute_drum_hit_warp_end_sec
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ class ReadClipSlot:
     track_id: str
     has_stop: bool
     clip: ReadClip | None = None
+    time_unit: str = ""
 
 
 @dataclass(frozen=True)
@@ -696,6 +698,7 @@ def read_project_xml(
                         track_id=slot_el.attrib.get("track", ""),
                         has_stop=_parse_bool(slot_el.attrib.get("hasStop"), default=True),
                         clip=_parse_clip_element(clip_child) if clip_child is not None else None,
+                        time_unit=slot_el.attrib.get("timeUnit", ""),
                     )
                 )
             scenes.append(
@@ -910,6 +913,7 @@ def _assert_kit_drum_container_matches_plan(
     expected_hits: tuple[NotePlan, ...],
     read_clip: ReadClip | None,
     *,
+    bpm: float,
     expected_time: float,
     expected_duration: float,
     expected_play_start: float,
@@ -934,14 +938,26 @@ def _assert_kit_drum_container_matches_plan(
 
     semi_shift = float(drum.transpose) + float(drum.cents) / 100.0
     for exp_hit, act_hit in zip(expected_hits, read_clip.clips):
-        assert act_hit.content_time_unit == "seconds"
+        assert act_hit.content_time_unit == "beats"
         assert abs(act_hit.time - exp_hit.start_beats) <= beat_tol
         assert abs(act_hit.duration - exp_hit.duration_beats) <= beat_tol
-        assert abs(act_hit.play_start - drum.zone_start_sec) <= 1e-6
-        assert act_hit.play_stop is not None
-        assert abs(act_hit.play_stop - drum.zone_end_sec) <= 1e-6
+        assert abs(act_hit.play_start - 0.0) <= 1e-6
+        assert act_hit.play_stop is None
         assert act_hit.audio is not None
-        assert len(act_hit.audio.warps) == 0
+        assert act_hit.audio.algorithm == "stretch"
+        assert len(act_hit.audio.warps) == 2
+        expected_warp_end = compute_drum_hit_warp_end_sec(
+            drum.zone_start_sec,
+            drum.zone_end_sec,
+            exp_hit.duration_beats,
+            bpm,
+            transpose=drum.transpose,
+            cents=drum.cents,
+        )
+        assert abs(act_hit.audio.warps[0].time - 0.0) <= beat_tol
+        assert abs(act_hit.audio.warps[0].content_time - drum.zone_start_sec) <= 1e-6
+        assert abs(act_hit.audio.warps[1].time - exp_hit.duration_beats) <= beat_tol
+        assert abs(act_hit.audio.warps[1].content_time - expected_warp_end) <= 1e-6
         if abs(semi_shift) > 1e-9:
             assert len(act_hit.envelopes) == 1
             assert act_hit.envelopes[0].expression == "transpose"
@@ -1216,11 +1232,13 @@ def assert_song_plan_roundtrip(
                     assert d_id in r_slots_by_trk
                     d_slot = r_slots_by_trk[d_id]
                     assert d_slot.has_stop == p_slot.has_stop
+                    assert d_slot.time_unit == "beats"
                     if isinstance(p_slot.clip, NoteClipPlan):
                         _assert_kit_drum_container_matches_plan(
                             drum,
                             hits_map.get(drum.drum_index, ()),
                             d_slot.clip,
+                            bpm=plan.bpm,
                             expected_time=0.0,
                             expected_duration=p_slot.clip.duration_beats,
                             expected_play_start=p_slot.clip.play_start_beats,
@@ -1237,6 +1255,7 @@ def assert_song_plan_roundtrip(
                     assert midi_id in r_slots_by_trk
                     m_slot = r_slots_by_trk[midi_id]
                     assert m_slot.has_stop == p_slot.has_stop
+                    assert m_slot.time_unit == "beats"
                     if p_slot.clip is None:
                         assert m_slot.clip is None
                     else:
@@ -1259,6 +1278,7 @@ def assert_song_plan_roundtrip(
             assert p_slot.track_id in r_slots_by_trk
             r_slot = r_slots_by_trk[p_slot.track_id]
             assert r_slot.has_stop == p_slot.has_stop
+            assert r_slot.time_unit == "beats"
             if p_slot.clip is None:
                 assert r_slot.clip is None
             else:
@@ -1306,6 +1326,7 @@ def assert_song_plan_roundtrip(
                         drum,
                         exp_hits,
                         r_clip,
+                        bpm=plan.bpm,
                         expected_time=p_inst.start_beats,
                         expected_duration=p_inst.length_beats,
                         expected_play_start=p_inst.play_start_beats,

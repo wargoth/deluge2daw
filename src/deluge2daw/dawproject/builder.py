@@ -19,7 +19,10 @@ from deluge2daw.semantics.ir_plan import (
     SongPlan,
     TrackPlan,
 )
-from deluge2daw.semantics.policy import VALID_KIT_MODES
+from deluge2daw.semantics.policy import (
+    VALID_KIT_MODES,
+    compute_drum_hit_warp_end_sec,
+)
 from deluge2daw.semantics.samples import sanitize_archive_sample_path
 from deluge2daw.semantics.transform import (
     deluge_pan_to_norm,
@@ -352,6 +355,104 @@ def _resolve_sample_file_path(
     return "audio/empty.wav"
 
 
+def _resolve_sample_audio_metadata(
+    asset: SampleAssetPlan | None,
+    fallback_path: str,
+    fallback_zone_end_sec: float,
+    *,
+    is_reversed: bool,
+    bundle_audio: bool,
+) -> tuple[str, int, int, float]:
+    """Resolve `(archive_path, channels, sample_rate, file_dur_sec)` for an audio clip or kit drum hit."""
+    archive_path = _resolve_sample_file_path(
+        asset, fallback_path, is_reversed, bundle_audio
+    )
+    channels = asset.channels if (asset is not None and asset.channels > 0) else 2
+    sample_rate = asset.sample_rate if (asset is not None and asset.sample_rate > 0) else 44100
+    file_dur_sec = (
+        asset.duration_sec
+        if (asset is not None and asset.duration_sec > 0.0)
+        else max(fallback_zone_end_sec, 0.0)
+    )
+    return archive_path, channels, sample_rate, file_dur_sec
+
+
+def _build_warped_audio_elements(
+    *,
+    archive_path: str,
+    channels: int,
+    sample_rate: int,
+    file_dur_sec: float,
+    warp_duration_beats: float,
+    warp_start_sec: float,
+    warp_end_sec: float,
+    algorithm: str,
+    semi_shift: float,
+    bundle_audio: bool,
+) -> tuple[ET.Element, ET.Element | None]:
+    """Build `<Warps timeUnit='beats' contentTimeUnit='seconds'>` and optional transpose `<Points>`."""
+    warps_el = ET.Element(
+        "Warps",
+        {
+            "timeUnit": "beats",
+            "contentTimeUnit": "seconds",
+        },
+    )
+    audio_attrs: dict[str, str] = {
+        "timeUnit": "seconds",
+        "channels": str(channels),
+        "sampleRate": str(sample_rate),
+        "duration": fmt_float(file_dur_sec),
+    }
+    if algorithm:
+        audio_attrs["algorithm"] = algorithm
+    audio_el = ET.SubElement(warps_el, "Audio", audio_attrs)
+    ET.SubElement(
+        audio_el,
+        "File",
+        {
+            "path": archive_path,
+            "external": "false" if bundle_audio else "true",
+        },
+    )
+    ET.SubElement(
+        warps_el,
+        "Warp",
+        {
+            "time": "0",
+            "contentTime": fmt_float(warp_start_sec),
+        },
+    )
+    ET.SubElement(
+        warps_el,
+        "Warp",
+        {
+            "time": fmt_float(warp_duration_beats),
+            "contentTime": fmt_float(warp_end_sec),
+        },
+    )
+    transpose_pts_el: ET.Element | None = None
+    if abs(semi_shift) > 1e-9:
+        transpose_pts_el = ET.Element(
+            "Points",
+            {
+                "timeUnit": "beats",
+                "unit": "semitones",
+            },
+        )
+        ET.SubElement(transpose_pts_el, "Target", {"expression": "transpose"})
+        ET.SubElement(
+            transpose_pts_el,
+            "RealPoint",
+            {
+                "time": "0",
+                "value": fmt_float(semi_shift),
+                "interpolation": "hold",
+            },
+        )
+    return warps_el, transpose_pts_el
+
+
 def _build_audio_clip_element(
     clip: AudioClipPlan,
     *,
@@ -385,81 +486,29 @@ def _build_audio_clip_element(
 
     clip_el = ET.Element("Clip", attrs)
 
-    asset = clip.sample_asset
-    archive_path = _resolve_sample_file_path(
-        asset, clip.file_path, clip.reversed, bundle_audio
+    archive_path, channels, sample_rate, file_dur_sec = _resolve_sample_audio_metadata(
+        clip.sample_asset,
+        clip.file_path,
+        clip.zone_end_sec,
+        is_reversed=clip.reversed,
+        bundle_audio=bundle_audio,
     )
-
-    channels = asset.channels if (asset is not None and asset.channels > 0) else 2
-    sample_rate = asset.sample_rate if (asset is not None and asset.sample_rate > 0) else 44100
-    file_dur_sec = (
-        asset.duration_sec
-        if (asset is not None and asset.duration_sec > 0.0)
-        else max(clip.zone_end_sec, 0.0)
-    )
-
-    warps_el = ET.Element(
-        "Warps",
-        {
-            "timeUnit": "beats",
-            "contentTimeUnit": "seconds",
-        },
-    )
-    audio_attrs: dict[str, str] = {
-        "timeUnit": "seconds",
-        "channels": str(channels),
-        "sampleRate": str(sample_rate),
-        "duration": fmt_float(file_dur_sec),
-    }
-    if clip.warp_algorithm:
-        audio_attrs["algorithm"] = clip.warp_algorithm
-    audio_el = ET.SubElement(warps_el, "Audio", audio_attrs)
-    ET.SubElement(
-        audio_el,
-        "File",
-        {
-            "path": archive_path,
-            "external": "false" if bundle_audio else "true",
-        },
-    )
-    ET.SubElement(
-        warps_el,
-        "Warp",
-        {
-            "time": "0",
-            "contentTime": fmt_float(clip.zone_start_sec),
-        },
-    )
-    ET.SubElement(
-        warps_el,
-        "Warp",
-        {
-            "time": fmt_float(clip.length_beats),
-            "contentTime": fmt_float(clip.zone_end_sec),
-        },
+    warps_el, transpose_pts_el = _build_warped_audio_elements(
+        archive_path=archive_path,
+        channels=channels,
+        sample_rate=sample_rate,
+        file_dur_sec=file_dur_sec,
+        warp_duration_beats=clip.length_beats,
+        warp_start_sec=clip.zone_start_sec,
+        warp_end_sec=clip.zone_end_sec,
+        algorithm=clip.warp_algorithm,
+        semi_shift=float(clip.transpose) + float(clip.cents) / 100.0,
+        bundle_audio=bundle_audio,
     )
 
     extra_pts_els: list[ET.Element] = []
-    semi_shift = float(clip.transpose) + float(clip.cents) / 100.0
-    if abs(semi_shift) > 1e-9:
-        pts_el = ET.Element(
-            "Points",
-            {
-                "timeUnit": "beats",
-                "unit": "semitones",
-            },
-        )
-        ET.SubElement(pts_el, "Target", {"expression": "transpose"})
-        ET.SubElement(
-            pts_el,
-            "RealPoint",
-            {
-                "time": "0",
-                "value": fmt_float(semi_shift),
-                "interpolation": "hold",
-            },
-        )
-        extra_pts_els.append(pts_el)
+    if transpose_pts_el is not None:
+        extra_pts_els.append(transpose_pts_el)
 
     extra_pts_els.extend(
         _build_clip_envelope_points_elements(
@@ -484,6 +533,7 @@ def _build_kit_drum_container_clip_element(
     drum: KitDrumPlan,
     hits: tuple[NotePlan, ...],
     *,
+    bpm: float,
     clip_name: str,
     colour_hex: str,
     time_beats: float,
@@ -494,7 +544,7 @@ def _build_kit_drum_container_clip_element(
     enable: bool,
     bundle_audio: bool = True,
 ) -> ET.Element | None:
-    """Build the outer looping container `<Clip><Clips>` holding per-hit unstretched `<Clip>`s for a `SampleDrum`."""
+    """Build the outer looping container `<Clip><Clips>` holding per-hit `<Clip><Warps>` elements for a `SampleDrum`."""
     if not hits:
         return None
 
@@ -515,16 +565,12 @@ def _build_kit_drum_container_clip_element(
     container_el = ET.Element("Clip", attrs)
     inner_clips_el = ET.SubElement(container_el, "Clips", {"timeUnit": "beats"})
 
-    asset = drum.sample_asset
-    archive_path = _resolve_sample_file_path(
-        asset, drum.file_name, drum.reversed, bundle_audio
-    )
-    channels = asset.channels if (asset is not None and asset.channels > 0) else 2
-    sample_rate = asset.sample_rate if (asset is not None and asset.sample_rate > 0) else 44100
-    file_dur_sec = (
-        asset.duration_sec
-        if (asset is not None and asset.duration_sec > 0.0)
-        else max(drum.zone_end_sec, 0.0)
+    archive_path, channels, sample_rate, file_dur_sec = _resolve_sample_audio_metadata(
+        drum.sample_asset,
+        drum.file_name,
+        drum.zone_end_sec,
+        is_reversed=drum.reversed,
+        bundle_audio=bundle_audio,
     )
     semi_shift = float(drum.transpose) + float(drum.cents) / 100.0
 
@@ -532,55 +578,42 @@ def _build_kit_drum_container_clip_element(
         hit_attrs: dict[str, str] = {
             "time": fmt_float(hit.start_beats),
             "duration": fmt_float(hit.duration_beats),
-            "contentTimeUnit": "seconds",
-            "playStart": fmt_float(drum.zone_start_sec),
-            "playStop": fmt_float(drum.zone_end_sec),
+            "contentTimeUnit": "beats",
+            "playStart": "0",
         }
         if drum.name:
             hit_attrs["name"] = drum.name
 
         hit_clip_el = ET.Element("Clip", hit_attrs)
-        audio_el = ET.Element(
-            "Audio",
-            {
-                "timeUnit": "seconds",
-                "channels": str(channels),
-                "sampleRate": str(sample_rate),
-                "duration": fmt_float(file_dur_sec),
-            },
+        warp_end_sec = compute_drum_hit_warp_end_sec(
+            drum.zone_start_sec,
+            drum.zone_end_sec,
+            hit.duration_beats,
+            bpm,
+            transpose=drum.transpose,
+            cents=drum.cents,
         )
-        ET.SubElement(
-            audio_el,
-            "File",
-            {
-                "path": archive_path,
-                "external": "false" if bundle_audio else "true",
-            },
+        # Bitwig Studio treats <ClipSlot><Clip><Clips> containing unwarped seconds <Audio> events
+        # as seconds-timed (duration * bpm / 60) with looping disabled; beat-warped <Warps>
+        # matching Bitwig's native launcher audio event layout preserves beat duration and Loop ON.
+        warps_el, transpose_pts_el = _build_warped_audio_elements(
+            archive_path=archive_path,
+            channels=channels,
+            sample_rate=sample_rate,
+            file_dur_sec=file_dur_sec,
+            warp_duration_beats=hit.duration_beats,
+            warp_start_sec=drum.zone_start_sec,
+            warp_end_sec=warp_end_sec,
+            algorithm="stretch",
+            semi_shift=semi_shift,
+            bundle_audio=bundle_audio,
         )
-
-        if abs(semi_shift) > 1e-9:
-            lanes_el = ET.SubElement(hit_clip_el, "Lanes", {"timeUnit": "seconds"})
-            lanes_el.append(audio_el)
-            pts_el = ET.SubElement(
-                lanes_el,
-                "Points",
-                {
-                    "timeUnit": "seconds",
-                    "unit": "semitones",
-                },
-            )
-            ET.SubElement(pts_el, "Target", {"expression": "transpose"})
-            ET.SubElement(
-                pts_el,
-                "RealPoint",
-                {
-                    "time": "0",
-                    "value": fmt_float(semi_shift),
-                    "interpolation": "hold",
-                },
-            )
+        if transpose_pts_el is not None:
+            lanes_el = ET.SubElement(hit_clip_el, "Lanes", {"timeUnit": "beats"})
+            lanes_el.append(warps_el)
+            lanes_el.append(transpose_pts_el)
         else:
-            hit_clip_el.append(audio_el)
+            hit_clip_el.append(warps_el)
 
         inner_clips_el.append(hit_clip_el)
 
@@ -1443,6 +1476,24 @@ def _build_drum_diff_points_elements(
     return elements
 
 
+def _append_clip_slot_element(
+    parent_lanes: ET.Element,
+    *,
+    track_ref: str,
+    has_stop: bool,
+) -> ET.Element:
+    """Append a `<ClipSlot timeUnit="beats">` so hosts evaluate child clip `duration` in beats."""
+    return ET.SubElement(
+        parent_lanes,
+        "ClipSlot",
+        {
+            "track": track_ref,
+            "hasStop": "true" if has_stop else "false",
+            "timeUnit": "beats",
+        },
+    )
+
+
 def build_project_element(
     plan: SongPlan,
     ids: IdAllocator | None = None,
@@ -1615,6 +1666,7 @@ def build_project_element(
                         cont_el = _build_kit_drum_container_clip_element(
                             drum,
                             drum_hits,
+                            bpm=plan.bpm,
                             clip_name=inst.clip.name or drum.name,
                             colour_hex=inst.clip.colour_hex,
                             time_beats=inst.start_beats,
@@ -1755,19 +1807,17 @@ def build_project_element(
                             continue
                         drum_key = f"{owner_trk.track_id}_d{drum.drum_index}"
                         drum_ref = alloc.resolve_target("track", drum_key, expected_kind="track")
-                        d_slot_el = ET.SubElement(
+                        d_slot_el = _append_clip_slot_element(
                             sc_lanes_el,
-                            "ClipSlot",
-                            {
-                                "track": drum_ref,
-                                "hasStop": "true" if slot.has_stop else "false",
-                            },
+                            track_ref=drum_ref,
+                            has_stop=slot.has_stop,
                         )
                         if isinstance(slot.clip, NoteClipPlan):
                             drum_hits = hits_map.get(drum.drum_index, ())
                             cont_el = _build_kit_drum_container_clip_element(
                                 drum,
                                 drum_hits,
+                                bpm=plan.bpm,
                                 clip_name=slot.clip.name or drum.name,
                                 colour_hex=slot.clip.colour_hex,
                                 time_beats=0.0,
@@ -1784,13 +1834,10 @@ def build_project_element(
                 if eff_kit_mode in ("both", "group-notes"):
                     notes_key = f"{owner_trk.track_id}_midi"
                     notes_ref = alloc.resolve_target("track", notes_key, expected_kind="track")
-                    n_slot_el = ET.SubElement(
+                    n_slot_el = _append_clip_slot_element(
                         sc_lanes_el,
-                        "ClipSlot",
-                        {
-                            "track": notes_ref,
-                            "hasStop": "true" if slot.has_stop else "false",
-                        },
+                        track_ref=notes_ref,
+                        has_stop=slot.has_stop,
                     )
                     if isinstance(slot.clip, NoteClipPlan):
                         n_slot_el.append(
@@ -1809,13 +1856,10 @@ def build_project_element(
                 continue
 
             trk_ref = alloc.resolve_target("track", slot.track_id, expected_kind="track")
-            slot_el = ET.SubElement(
+            slot_el = _append_clip_slot_element(
                 sc_lanes_el,
-                "ClipSlot",
-                {
-                    "track": trk_ref,
-                    "hasStop": "true" if slot.has_stop else "false",
-                },
+                track_ref=trk_ref,
+                has_stop=slot.has_stop,
             )
             if slot.clip is not None:
                 if isinstance(slot.clip, NoteClipPlan):

@@ -344,6 +344,28 @@ def compute_drum_hit_duration_beats(
     return max(1e-6, region_beats)
 
 
+def compute_drum_hit_warp_end_sec(
+    zone_start_sec: float,
+    zone_end_sec: float,
+    duration_beats: float,
+    bpm: float,
+    transpose: int = 0,
+    cents: int = 0,
+) -> float:
+    """Compute the end contentTime (seconds) for a warped kit drum hit matching `compute_drum_hit_duration_beats`."""
+    safe_bpm = float(bpm) if float(bpm) > 0.0 else 120.0
+    semi_shift = float(transpose) + float(cents) / 100.0
+    elapsed_sec = (
+        max(0.0, float(duration_beats))
+        * (60.0 / safe_bpm)
+        * (2.0 ** (semi_shift / 12.0))
+    )
+    warp_end_sec = float(zone_start_sec) + elapsed_sec
+    if float(zone_end_sec) > float(zone_start_sec):
+        return min(float(zone_end_sec), warp_end_sec)
+    return warp_end_sec
+
+
 def expand_kit_clip_audio_hits(
     notes: Sequence[NotePlan],
     kit_drums: Sequence[KitDrumPlan],

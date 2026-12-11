@@ -478,11 +478,17 @@ def test_ws43_kit_modes_on_fixture_08_structure_choke_mixer_and_xsd(
         assert len(d0_clip.clips) == 2
         assert [h.time for h in d0_clip.clips] == pytest.approx([0.0, 2.0])
         for h in d0_clip.clips:
-            assert h.content_time_unit == "seconds"
+            assert h.content_time_unit == "beats"
             assert h.play_start == pytest.approx(0.0)
-            assert h.play_stop == pytest.approx(0.5)
+            assert h.play_stop is None
             assert h.duration == pytest.approx(1.0)  # 0.5s @ 120 BPM = 1.0 beat
-            assert h.audio is not None and len(h.audio.warps) == 0
+            assert h.audio is not None
+            assert h.audio.algorithm == "stretch"
+            assert len(h.audio.warps) == 2
+            assert h.audio.warps[0].time == pytest.approx(0.0)
+            assert h.audio.warps[0].content_time == pytest.approx(0.0)
+            assert h.audio.warps[1].time == pytest.approx(1.0)
+            assert h.audio.warps[1].content_time == pytest.approx(0.5)
 
         # Drum 3 (HAT_OP): 1.0s sample (2.0 beats @ 120 BPM) starting at 0.0, choked by Drum 2 at beat 1.0 -> duration = 1.0 beat!
         d3_clip = sc0_slots["t0_d3"].clip
@@ -491,7 +497,11 @@ def test_ws43_kit_modes_on_fixture_08_structure_choke_mixer_and_xsd(
         assert d3_clip.clips[0].time == pytest.approx(0.0)
         assert d3_clip.clips[0].duration == pytest.approx(1.0)
         assert d3_clip.clips[0].play_start == pytest.approx(0.0)
-        assert d3_clip.clips[0].play_stop == pytest.approx(1.0)
+        assert d3_clip.clips[0].play_stop is None
+        assert d3_clip.clips[0].audio is not None
+        assert len(d3_clip.clips[0].audio.warps) == 2
+        assert d3_clip.clips[0].audio.warps[1].time == pytest.approx(1.0)
+        assert d3_clip.clips[0].audio.warps[1].content_time == pytest.approx(0.5)
 
         # Scene 1 (Clip B): Drum 0 has no hits -> empty ClipSlot (clip is None); Drum 1 has 1 hit at beat 1.0
         sc1_slots = {s.track_id: s for s in read_proj.scenes[1].slots}
@@ -573,7 +583,7 @@ def test_ws43_kit_non_sample_drums_pitched_sample_drum_and_negative_xsd_mutation
     d0_trk = kit_group.child_tracks[0]
     assert d0_trk.muted is True
 
-    # Pitched sample drum: 0.5s @ 120 BPM with transpose=+12 -> duration = 0.5 beats, wrapped in <Lanes timeUnit="seconds">
+    # Pitched sample drum: 0.5s @ 120 BPM with transpose=+12 -> duration = 0.5 beats, wrapped in <Lanes timeUnit="beats">
     sc0_slots = {s.track_id: s for s in read_proj.scenes[0].slots}
     d0_cont = sc0_slots["t0_d0"].clip
     assert d0_cont is not None
@@ -690,3 +700,80 @@ def test_ws4_no_absolute_host_paths_in_generated_archives(tmp_path: Path) -> Non
         validate_metadata_xml(meta_xml)
         out_zip = write_dawproject(plan, tmp_path / f"{fixture_name}.dawproject")
         validate_dawproject_zip(out_zip)
+
+
+def test_ws4_scene_clipslots_timeunit_beats_and_no_drum_param_leak() -> None:
+    """Verify Scene <ClipSlot>s set timeUnit='beats' and per-drum param diffs don't leak onto kit buses."""
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="4.1.4-alpha" timePerTimerTick="224" timerTickFraction="366643550" inputTickMagnitude="2">
+    <instruments>
+        <kit presetName="89" presetFolder="KITS">
+            <soundSources>
+                <sound name="KICK" polyphonic="poly" mode="subtractive">
+                    <osc1 type="sample" loopMode="cut" reversed="0" fileName="SAMPLES/DRUMS/kick.wav">
+                        <zone startSamplePos="0" endSamplePos="22050" />
+                    </osc1>
+                    <defaultParams hpfFrequency="-2147483648" hpfResonance="-2147483648" />
+                </sound>
+            </soundSources>
+        </kit>
+    </instruments>
+    <sections>
+        <section id="0" numRepeats="0" />
+        <section id="1" numRepeats="0" />
+    </sections>
+    <sessionClips>
+        <instrumentClip instrumentPresetName="89" instrumentPresetFolder="KITS" isPlaying="1" length="384" section="1">
+            <noteRows>
+                <noteRow drumIndex="0" noteDataWithSplitProb="0x00000000000000306440140000000000006000000030644014000000">
+                    <soundParams hpfFrequency="-2147483648" hpfResonance="-2147483648" />
+                </noteRow>
+            </noteRows>
+        </instrumentClip>
+        <instrumentClip instrumentPresetName="89" instrumentPresetFolder="KITS" isPlaying="1" length="384" section="0">
+            <noteRows>
+                <noteRow drumIndex="0" noteDataWithSplitProb="0x00000000000000306440140000000000006000000030644014000000">
+                    <soundParams hpfFrequency="-1073741824" hpfResonance="0" />
+                </noteRow>
+            </noteRows>
+        </instrumentClip>
+    </sessionClips>
+</song>"""
+    song = parse_song_xml(xml)
+    plan = build_song_plan(song, sd_root=SD_ROOT_DIR, title="Kit Loop & Diff Test")
+
+    # Per-drum static diff must not leak onto the parent kit track envelopes or inject a spurious Equalizer
+    kit_trk = plan.tracks[0]
+    assert kit_trk.envelopes == ()
+    assert kit_trk.devices == ()
+    assert any(n.code == "MULTI_CLIP_DRUM_PARAM_DIFF" for n in plan.notices)
+
+    proj_el, _ = build_project_element(plan)
+    proj_xml = serialize_xml_element(proj_el)
+    validate_project_xml(proj_xml)
+
+    # Every <ClipSlot> in <Scenes> must declare timeUnit="beats" so hosts do not interpret duration as seconds
+    slot_els = proj_el.findall("./Scenes/Scene/Lanes/ClipSlot")
+    assert len(slot_els) > 0
+    assert all(slot_el.attrib.get("timeUnit") == "beats" for slot_el in slot_els)
+
+    # Every inner kit drum hit clip across both scenes (2 scenes x 2 hits) must use beat-timed
+    # <Warps> (contentTimeUnit="beats") so Bitwig treats the enclosing launcher <Clip><Clips> length
+    # and loop bounds in beats.
+    d0_hit_els = proj_el.findall("./Scenes/Scene/Lanes/ClipSlot[@track='t0_d0']/Clip/Clips/Clip")
+    assert len(d0_hit_els) == 4
+    for hit_el in d0_hit_els:
+        assert hit_el.attrib.get("contentTimeUnit") == "beats"
+        assert hit_el.attrib.get("playStart") == "0"
+        assert "playStop" not in hit_el.attrib
+        warps_el = hit_el.find("Warps")
+        assert warps_el is not None
+        assert warps_el.attrib.get("timeUnit") == "beats"
+        assert warps_el.attrib.get("contentTimeUnit") == "seconds"
+        audio_el = warps_el.find("Audio")
+        assert audio_el is not None and audio_el.attrib.get("algorithm") == "stretch"
+
+    read_proj = read_dawproject(build_dawproject_bytes(plan))
+    assert_song_plan_roundtrip(plan, read_proj)
+    assert read_proj.tracks[0].devices == ()
+    assert read_proj.arrangement_envelopes_by_track.get("t0", ()) == ()
