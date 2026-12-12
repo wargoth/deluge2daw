@@ -700,7 +700,7 @@ def test_ws2_mpe_unipolar_pressure_high_res_pitch_bend_and_out_of_range_drum_ind
     </sessionClips>
 </song>"""
     song = parse_song_xml(xml)
-    plan = build_song_plan(song)
+    plan = build_song_plan(song, policy=SemanticPolicy(automation_simplify_eps=0.0))
     clip = plan.tracks[0].session_clips[0]
     assert isinstance(clip, NoteClipPlan)
     n0 = clip.notes[0]

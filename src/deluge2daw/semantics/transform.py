@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 import math
 from pathlib import Path
@@ -45,6 +45,13 @@ from deluge2daw.deluge.ir import (
 )
 from deluge2daw.deluge.sound_xml import build_deluge_vst_state_xml
 from deluge2daw.semantics.arrangement import WHITE_CLIP_COLOUR_HEX, build_arrangement
+from deluge2daw.semantics.curves import (
+    DEFAULT_AUTOMATION_SIMPLIFY_EPS,
+    native_param_value_scale,
+    shift_incoming_to_outgoing_flags,
+    simplify_envelope_points,
+    tile_clip_envelope_for_instance,
+)
 from deluge2daw.semantics.ir_plan import (
     ArrangerClipPlan,
     AudioClipPlan,
@@ -61,6 +68,7 @@ from deluge2daw.semantics.ir_plan import (
     Vst3ParameterPlan,
 )
 from deluge2daw.semantics.vst3_params import (
+    Vst3ParamSpec,
     resolve_vst3_param_baseline_norm,
     resolve_vst3_param_spec,
     resolve_vst3_spec_by_apvts_id,
@@ -406,6 +414,7 @@ def _build_vst_clip_param_envelopes(
     ppq: int,
     *,
     plugin_kind: str,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
 ) -> list[EnvelopePlan]:
     """Build clip-level parameter `EnvelopePlan`s directly from raw `ParamCurve`s for VST3 tracks."""
     envelopes: list[EnvelopePlan] = []
@@ -415,6 +424,7 @@ def _build_vst_clip_param_envelopes(
     for pname, curve in param_source.items():
         if not curve.is_automated:
             continue
+        out_flags = shift_incoming_to_outgoing_flags([pt.is_interpolated for pt in curve.points])
         if is_fx and pname in ("volume", "volumePostFX", "volumePostReverbSend", "pan"):
             mapped = scale_deluge_param_value(pname, curve.current_value)
             if mapped is None:
@@ -423,16 +433,22 @@ def _build_vst_clip_param_envelopes(
             if canon_name in seen_targets:
                 continue
             seen_targets.add(canon_name)
-            pts = tuple(
+            raw_pts = tuple(
                 EnvelopePointPlan(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=pt_mapped[3]
                     if (pt_mapped := scale_deluge_param_value(pname, pt.value)) is not None
                     else 0.0,
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in curve.points
+                for pt, out_interp in zip(curve.points, out_flags)
+            )
+            pts = simplify_envelope_points(
+                raw_pts,
+                unit=unit,
+                value_scale=native_param_value_scale(canon_name, unit),
+                eps=simplify_eps,
             )
             envelopes.append(
                 EnvelopePlan(
@@ -449,16 +465,21 @@ def _build_vst_clip_param_envelopes(
             if mapped is None or "transpose" in seen_targets:
                 continue
             seen_targets.add("transpose")
-            pts = tuple(
+            raw_pts = tuple(
                 EnvelopePointPlan(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=pt_mapped[3]
                     if (pt_mapped := scale_deluge_param_value(pname, pt.value)) is not None
                     else 0.0,
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in curve.points
+                for pt, out_interp in zip(curve.points, out_flags)
+            )
+            pts = simplify_envelope_points(
+                raw_pts,
+                unit="semitones",
+                eps=simplify_eps,
             )
             envelopes.append(
                 EnvelopePlan(
@@ -476,14 +497,19 @@ def _build_vst_clip_param_envelopes(
             if vkey in seen_targets:
                 continue
             seen_targets.add(vkey)
-            pts = tuple(
+            raw_pts = tuple(
                 EnvelopePointPlan(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=scale_deluge_q31_to_vst3_norm(pt.value, spec.scaling),
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in curve.points
+                for pt, out_interp in zip(curve.points, out_flags)
+            )
+            pts = simplify_envelope_points(
+                raw_pts,
+                unit="normalized",
+                eps=simplify_eps,
             )
             envelopes.append(
                 EnvelopePlan(
@@ -499,9 +525,9 @@ def _build_vst_clip_param_envelopes(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=(pt.value / float(1 << 31) + 1.0) * 0.5,
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in curve.points
+                for pt, out_interp in zip(curve.points, out_flags)
             )
             envelopes.append(
                 EnvelopePlan(
@@ -525,6 +551,7 @@ def _build_audio_clip_plan(
     notices: list[ConversionNotice],
     *,
     plugin_kind: str | None = None,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
 ) -> AudioClipPlan:
     clip_id = (
         f"arr_aclip_{clip.clip_index}"
@@ -576,10 +603,10 @@ def _build_audio_clip_plan(
 
     if plugin_kind in ("deluge-synth", "deluge-fx"):
         envelopes: list[EnvelopePlan] = _build_vst_clip_param_envelopes(
-            clip.params, ppq, plugin_kind=plugin_kind
+            clip.params, ppq, plugin_kind=plugin_kind, simplify_eps=simplify_eps
         )
     else:
-        envelopes = list(build_param_curve_envelopes(clip.params, ppq))
+        envelopes = list(build_param_curve_envelopes(clip.params, ppq, simplify_eps=simplify_eps))
 
     param_diffs: dict[str, int] = {}
     if not is_active_clip and baseline_params:
@@ -1234,6 +1261,140 @@ def _find_active_param_curve(
     return None
 
 
+def _stitch_arrangement_envelope_points(
+    *,
+    param_name: str,
+    target_kinds: tuple[str, ...],
+    diff_target_kind: str,
+    unit: str,
+    value_scale: float | None,
+    all_clips: Sequence[NoteClipPlan | AudioClipPlan],
+    arrangement_instances: Sequence[ArrangerClipPlan],
+    baseline_val: float,
+    baseline_raw: int,
+    out_points_fn: Callable[[], Sequence[EnvelopePointPlan] | None] | None,
+    simplify_eps: float,
+) -> list[EnvelopePointPlan]:
+    """Stitch track-level arrangement envelope points across instances, or fall back when no arrangement exists."""
+
+    def _clip_auto_envs(clip: NoteClipPlan | AudioClipPlan) -> list[EnvelopePlan]:
+        return [
+            e
+            for e in clip.envelopes
+            if not e.is_static_override
+            and e.param_name == param_name
+            and e.target_kind in target_kinds
+            and len(e.points) > 0
+        ]
+
+    def _clip_diff_envs(clip: NoteClipPlan | AudioClipPlan) -> list[EnvelopePlan]:
+        return [
+            e
+            for e in clip.envelopes
+            if e.is_static_override
+            and e.target_kind == diff_target_kind
+            and e.param_name == param_name
+            and e.points
+        ]
+
+    pts: list[EnvelopePointPlan] = []
+    if arrangement_instances:
+        has_arr_auto = any(
+            inst.clip is not None and bool(_clip_auto_envs(inst.clip))
+            for inst in arrangement_instances
+        )
+        has_arr_diff = any(
+            inst.clip is not None and bool(_clip_diff_envs(inst.clip))
+            for inst in arrangement_instances
+        )
+        if has_arr_auto or has_arr_diff:
+            for inst in sorted(arrangement_instances, key=lambda i: i.start_beats):
+                if inst.clip is None:
+                    continue
+                clip_auto_envs = _clip_auto_envs(inst.clip)
+                if clip_auto_envs:
+                    clip_loop_len = (
+                        inst.clip.base_length_beats
+                        if isinstance(inst.clip, NoteClipPlan)
+                        else inst.clip.length_beats
+                    )
+                    pts.extend(
+                        tile_clip_envelope_for_instance(
+                            clip_auto_envs[0].points,
+                            inst_start_beats=inst.start_beats,
+                            inst_end_beats=inst.end_beats,
+                            clip_loop_length_beats=clip_loop_len,
+                            play_start_beats=inst.play_start_beats,
+                        )
+                    )
+                else:
+                    diff_envs = _clip_diff_envs(inst.clip)
+                    if diff_envs:
+                        d_pt = diff_envs[0].points[0]
+                        pts.append(
+                            EnvelopePointPlan(
+                                time_beats=inst.start_beats,
+                                value=d_pt.value,
+                                raw_value=d_pt.raw_value,
+                                is_interpolated=False,
+                            )
+                        )
+                    else:
+                        pts.append(
+                            EnvelopePointPlan(
+                                time_beats=inst.start_beats,
+                                value=baseline_val,
+                                raw_value=baseline_raw,
+                                is_interpolated=False,
+                            )
+                        )
+            return list(simplify_envelope_points(pts, unit=unit, value_scale=value_scale, eps=0.0))
+
+        # No arrangement clip owns this param: allow output-level `out_points` fallback
+        # (without leaking unrelated Session-only clip automation onto the Arrangement).
+        out_points = out_points_fn() if out_points_fn is not None else None
+        if out_points:
+            return list(
+                simplify_envelope_points(
+                    out_points,
+                    unit=unit,
+                    value_scale=value_scale,
+                    eps=simplify_eps,
+                )
+            )
+        return []
+
+    # Session-only or zero-clip fallback (when arrangement_instances is empty)
+    for c in all_clips:
+        clip_auto_envs = _clip_auto_envs(c)
+        if clip_auto_envs:
+            pts.extend(clip_auto_envs[0].points)
+            break
+
+    if not pts:
+        for c in all_clips:
+            diff_envs = _clip_diff_envs(c)
+            if diff_envs:
+                pts.append(diff_envs[0].points[0])
+                break
+
+    if not pts and out_points_fn is not None:
+        out_points = out_points_fn()
+        if out_points:
+            pts.extend(
+                simplify_envelope_points(
+                    out_points,
+                    unit=unit,
+                    value_scale=value_scale,
+                    eps=simplify_eps,
+                )
+            )
+
+    if not pts:
+        return []
+    return list(simplify_envelope_points(pts, unit=unit, value_scale=value_scale, eps=0.0))
+
+
 def _build_track_arrangement_envelopes(
     track: TrackPlan,
     output: OutputTrack,
@@ -1243,6 +1404,7 @@ def _build_track_arrangement_envelopes(
     plugin_kind: str | None = None,
     notices: list[ConversionNotice] | None = None,
     reported_unmapped_keys: set[tuple[str, str]] | None = None,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
 ) -> tuple[EnvelopePlan, ...]:
     """Build arrangement/track-level `EnvelopePlan`s from clip automation curves and multi-clip parameter diffs."""
     all_clips = (*track.session_clips, *track.arrangement_only_clips)
@@ -1264,154 +1426,51 @@ def _build_track_arrangement_envelopes(
         if skip_native_for_vst:
             continue
 
-        has_clip_auto = any(
-            not e.is_static_override
-            and e.param_name == canon_name
-            and e.target_kind in ("param", "transpose")
-            and len(e.points) > 0
-            for c in all_clips
-            for e in c.envelopes
-        ) or any(
-            inst.clip is not None
-            and any(
-                not e.is_static_override
-                and e.param_name == canon_name
-                and e.target_kind in ("param", "transpose")
-                and len(e.points) > 0
-                for e in inst.clip.envelopes
-            )
-            for inst in arrangement_instances
-        )
-
-        has_static_diff = any(
-            any(
-                e.is_static_override
-                and e.target_kind == "static_diff"
-                and e.param_name == canon_name
-                and e.points
-                for e in c.envelopes
-            )
-            for c in all_clips
-        ) or any(
-            inst.clip is not None
-            and any(
-                e.is_static_override
-                and e.target_kind == "static_diff"
-                and e.param_name == canon_name
-                and e.points
-                for e in inst.clip.envelopes
-            )
-            for inst in arrangement_instances
-        )
-
         out_curve = _find_active_param_curve(merged_out, canon_name)
         has_out_auto = out_curve is not None and out_curve.is_automated
-
-        if not (has_clip_auto or has_static_diff or has_out_auto):
-            continue
-
         baseline_raw = out_curve.current_value if out_curve is not None else 0
         baseline_scaled = scale_deluge_param_value(canon_name, baseline_raw)
         default_val = baseline_scaled[3] if baseline_scaled is not None else 0.0
 
-        pts: list[EnvelopePointPlan] = []
-        if arrangement_instances:
-            for inst in arrangement_instances:
-                if inst.clip is None:
-                    continue
-                clip_auto_envs = [
-                    e
-                    for e in inst.clip.envelopes
-                    if not e.is_static_override
-                    and e.param_name == canon_name
-                    and e.target_kind in ("param", "transpose")
-                    and len(e.points) > 0
-                ]
-                if clip_auto_envs:
-                    c_env = clip_auto_envs[0]
-                    for pt in c_env.points:
-                        abs_t = inst.start_beats + pt.time_beats
-                        if abs_t <= inst.end_beats + 1e-9:
-                            pts.append(
-                                EnvelopePointPlan(
-                                    time_beats=abs_t,
-                                    value=pt.value,
-                                    raw_value=pt.raw_value,
-                                    is_interpolated=pt.is_interpolated,
-                                )
-                            )
-                elif has_static_diff:
-                    diff_envs = [
-                        e
-                        for e in inst.clip.envelopes
-                        if e.is_static_override
-                        and e.target_kind == "static_diff"
-                        and e.param_name == canon_name
-                        and e.points
-                    ]
-                    if diff_envs:
-                        d_pt = diff_envs[0].points[0]
-                        pts.append(
-                            EnvelopePointPlan(
-                                time_beats=inst.start_beats,
-                                value=d_pt.value,
-                                raw_value=d_pt.raw_value,
-                                is_interpolated=False,
-                            )
-                        )
-                    else:
-                        pts.append(
-                            EnvelopePointPlan(
-                                time_beats=inst.start_beats,
-                                value=default_val,
-                                raw_value=baseline_raw,
-                                is_interpolated=False,
-                            )
-                        )
-
-        if not pts:
-            for c in all_clips:
-                clip_auto_envs = [
-                    e
-                    for e in c.envelopes
-                    if not e.is_static_override
-                    and e.param_name == canon_name
-                    and e.target_kind in ("param", "transpose")
-                    and len(e.points) > 0
-                ]
-                if clip_auto_envs:
-                    pts.extend(clip_auto_envs[0].points)
-                    break
-
-        if not pts and has_static_diff:
-            for c in all_clips:
-                diff_envs = [
-                    e
-                    for e in c.envelopes
-                    if e.is_static_override
-                    and e.target_kind == "static_diff"
-                    and e.param_name == canon_name
-                    and e.points
-                ]
-                if diff_envs:
-                    pts.append(diff_envs[0].points[0])
-                    break
-
-        if not pts and has_out_auto and out_curve is not None:
-            for pt in out_curve.points:
-                scaled_pt = scale_deluge_param_value(canon_name, pt.value)
+        def _build_native_out_pts(
+            _canon_name: str = canon_name,
+            _out_curve: ParamCurve | None = out_curve,
+            _has_out_auto: bool = has_out_auto,
+        ) -> list[EnvelopePointPlan] | None:
+            if not _has_out_auto or _out_curve is None:
+                return None
+            out_flags = shift_incoming_to_outgoing_flags(
+                [pt.is_interpolated for pt in _out_curve.points]
+            )
+            pts_list: list[EnvelopePointPlan] = []
+            for pt, out_interp in zip(_out_curve.points, out_flags):
+                scaled_pt = scale_deluge_param_value(_canon_name, pt.value)
                 if scaled_pt is not None:
-                    pts.append(
+                    pts_list.append(
                         EnvelopePointPlan(
                             time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                             value=scaled_pt[3],
                             raw_value=pt.value,
-                            is_interpolated=pt.is_interpolated,
+                            is_interpolated=out_interp,
                         )
                     )
+            return pts_list
+
+        pts = _stitch_arrangement_envelope_points(
+            param_name=canon_name,
+            target_kinds=("param", "transpose"),
+            diff_target_kind="static_diff",
+            unit=unit,
+            value_scale=native_param_value_scale(canon_name, unit),
+            all_clips=all_clips,
+            arrangement_instances=arrangement_instances,
+            baseline_val=default_val,
+            baseline_raw=baseline_raw,
+            out_points_fn=_build_native_out_pts if has_out_auto else None,
+            simplify_eps=simplify_eps,
+        )
 
         if pts:
-            pts.sort(key=lambda p: p.time_beats)
             track_envelopes.append(
                 EnvelopePlan(
                     param_name=canon_name,
@@ -1474,42 +1533,7 @@ def _build_track_arrangement_envelopes(
             if spec is None:
                 continue
 
-            has_clip_auto = any(
-                not e.is_static_override
-                and e.target_kind == "vst3_param"
-                and e.param_name == vkey
-                and len(e.points) > 0
-                for c in all_clips
-                for e in c.envelopes
-            ) or any(
-                inst.clip is not None
-                and any(
-                    not e.is_static_override
-                    and e.target_kind == "vst3_param"
-                    and e.param_name == vkey
-                    and len(e.points) > 0
-                    for e in inst.clip.envelopes
-                )
-                for inst in arrangement_instances
-            )
-            has_static_diff = any(
-                e.is_static_override and e.target_kind == "vst3_param" and e.param_name == vkey
-                for c in all_clips
-                for e in c.envelopes
-            ) or any(
-                inst.clip is not None
-                and any(
-                    e.is_static_override and e.target_kind == "vst3_param" and e.param_name == vkey
-                    for e in inst.clip.envelopes
-                )
-                for inst in arrangement_instances
-            )
             out_entry = out_curves_by_vkey.get(vkey)
-            has_out_auto = out_entry is not None
-
-            if not (has_clip_auto or has_static_diff or has_out_auto):
-                continue
-
             baseline_val = resolve_vst3_param_baseline_norm(plugin_kind, spec, output)
             baseline_raw = 0
             for alias in spec.deluge_aliases:
@@ -1518,102 +1542,41 @@ def _build_track_arrangement_envelopes(
                     baseline_raw = bc.current_value
                     break
 
-            pts = []
-            if arrangement_instances:
-                for inst in arrangement_instances:
-                    if inst.clip is None:
-                        continue
-                    clip_auto_envs = [
-                        e
-                        for e in inst.clip.envelopes
-                        if not e.is_static_override
-                        and e.target_kind == "vst3_param"
-                        and e.param_name == vkey
-                        and len(e.points) > 0
-                    ]
-                    if clip_auto_envs:
-                        for pt in clip_auto_envs[0].points:
-                            abs_t = inst.start_beats + pt.time_beats
-                            if abs_t <= inst.end_beats + 1e-9:
-                                pts.append(
-                                    EnvelopePointPlan(
-                                        time_beats=abs_t,
-                                        value=pt.value,
-                                        raw_value=pt.raw_value,
-                                        is_interpolated=pt.is_interpolated,
-                                    )
-                                )
-                    elif has_static_diff:
-                        diff_envs = [
-                            e
-                            for e in inst.clip.envelopes
-                            if e.is_static_override
-                            and e.target_kind == "vst3_param"
-                            and e.param_name == vkey
-                            and e.points
-                        ]
-                        if diff_envs:
-                            d_pt = diff_envs[0].points[0]
-                            pts.append(
-                                EnvelopePointPlan(
-                                    time_beats=inst.start_beats,
-                                    value=d_pt.value,
-                                    raw_value=d_pt.raw_value,
-                                    is_interpolated=False,
-                                )
-                            )
-                        else:
-                            pts.append(
-                                EnvelopePointPlan(
-                                    time_beats=inst.start_beats,
-                                    value=baseline_val,
-                                    raw_value=baseline_raw,
-                                    is_interpolated=False,
-                                )
-                            )
-
-            if not pts:
-                for c in all_clips:
-                    clip_auto_envs = [
-                        e
-                        for e in c.envelopes
-                        if not e.is_static_override
-                        and e.target_kind == "vst3_param"
-                        and e.param_name == vkey
-                        and len(e.points) > 0
-                    ]
-                    if clip_auto_envs:
-                        pts.extend(clip_auto_envs[0].points)
-                        break
-
-            if not pts and has_static_diff:
-                for c in all_clips:
-                    diff_envs = [
-                        e
-                        for e in c.envelopes
-                        if e.is_static_override
-                        and e.target_kind == "vst3_param"
-                        and e.param_name == vkey
-                        and e.points
-                    ]
-                    if diff_envs:
-                        pts.append(diff_envs[0].points[0])
-                        break
-
-            if not pts and out_entry is not None:
-                _, out_curve = out_entry
-                for pt in out_curve.points:
-                    pts.append(
-                        EnvelopePointPlan(
-                            time_beats=ticks_to_beats(pt.pos_ticks, ppq),
-                            value=scale_deluge_q31_to_vst3_norm(pt.value, spec.scaling),
-                            raw_value=pt.value,
-                            is_interpolated=pt.is_interpolated,
-                        )
+            def _build_vst_out_pts(
+                _out_entry: tuple[str, ParamCurve] | None = out_entry,
+                _spec: Vst3ParamSpec = spec,
+            ) -> list[EnvelopePointPlan] | None:
+                if _out_entry is None:
+                    return None
+                _, _out_curve = _out_entry
+                out_flags = shift_incoming_to_outgoing_flags(
+                    [pt.is_interpolated for pt in _out_curve.points]
+                )
+                return [
+                    EnvelopePointPlan(
+                        time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                        value=scale_deluge_q31_to_vst3_norm(pt.value, _spec.scaling),
+                        raw_value=pt.value,
+                        is_interpolated=out_interp,
                     )
+                    for pt, out_interp in zip(_out_curve.points, out_flags)
+                ]
+
+            pts = _stitch_arrangement_envelope_points(
+                param_name=vkey,
+                target_kinds=("vst3_param",),
+                diff_target_kind="vst3_param",
+                unit="normalized",
+                value_scale=1.0,
+                all_clips=all_clips,
+                arrangement_instances=arrangement_instances,
+                baseline_val=baseline_val,
+                baseline_raw=baseline_raw,
+                out_points_fn=_build_vst_out_pts if out_entry is not None else None,
+                simplify_eps=simplify_eps,
+            )
 
             if pts:
-                pts.sort(key=lambda p: p.time_beats)
                 track_envelopes.append(
                     EnvelopePlan(
                         param_name=vkey,
@@ -1830,6 +1793,7 @@ def build_song_plan(
                     is_active_clip=is_active,
                     notices=notices,
                     plugin_kind=plugin_kind,
+                    simplify_eps=active_policy.automation_simplify_eps,
                 )
                 if plugin_kind in ("deluge-synth", "deluge-fx"):
                     aclip_plan = _strip_vst_unbound_clip_envelopes(
@@ -1873,6 +1837,7 @@ def build_song_plan(
                 is_kit=is_kit,
                 max_unroll_bars=active_policy.max_unroll_bars,
                 arrangement_length_ticks=None,
+                simplify_eps=active_policy.automation_simplify_eps,
             )
             for cn in clip_notices:
                 if cn.code == "UNASSIGNED_DRUM_INDEX" and any(
@@ -1912,7 +1877,10 @@ def build_song_plan(
                     if e.target_kind in ("cc1", "pitch_bend", "channel_pressure")
                 ]
                 vst_param_envs = _build_vst_clip_param_envelopes(
-                    raw_clip_params, song.ppq, plugin_kind=plugin_kind
+                    raw_clip_params,
+                    song.ppq,
+                    plugin_kind=plugin_kind,
+                    simplify_eps=active_policy.automation_simplify_eps,
                 )
                 nclip_plan = replace(
                     nclip_plan,
@@ -2359,6 +2327,7 @@ def build_song_plan(
         arrangement_only_clips_by_idx=arr_only_clips_by_idx,
         max_unroll_bars=active_policy.max_unroll_bars,
         choke_enabled=active_policy.choke_truncate_enabled,
+        simplify_eps=active_policy.automation_simplify_eps,
     )
     notices.extend(arr_notices)
 
@@ -2380,6 +2349,7 @@ def build_song_plan(
             plugin_kind=pkind,
             notices=notices,
             reported_unmapped_keys=reported_vst_unmapped,
+            simplify_eps=active_policy.automation_simplify_eps,
         )
         t_devices = t.devices
         if pkind in ("deluge-synth", "deluge-fx"):

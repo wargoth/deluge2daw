@@ -10,6 +10,7 @@ from deluge2daw.deluge.ir import (
     InstrumentClip,
     KitOutput,
 )
+from deluge2daw.semantics.curves import DEFAULT_AUTOMATION_SIMPLIFY_EPS
 from deluge2daw.semantics.ir_plan import (
     ArrangerClipPlan,
     AudioClipPlan,
@@ -37,6 +38,7 @@ def build_arrangement(
     max_unroll_bars: int = MAX_UNROLL_BARS_DEFAULT,
     *,
     choke_enabled: bool = True,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
 ) -> tuple[
     tuple[ArrangerClipPlan, ...],
     tuple[MarkerPlan, ...],
@@ -103,6 +105,7 @@ def build_arrangement(
                     is_kit=is_kit,
                     max_unroll_bars=max_unroll_bars,
                     arrangement_length_ticks=inst.length_ticks,
+                    simplify_eps=simplify_eps,
                 )
                 if is_kit and trk is not None and trk.kit_drums:
                     resolved_notes, drum_hits = expand_kit_notes_and_audio_hits(

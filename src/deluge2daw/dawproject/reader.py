@@ -848,6 +848,7 @@ def _assert_clip_matches_plan(
     beat_tol: float,
     vel_tol: float,
     valid_vst3_param_ids: set[str] | None = None,
+    expect_param_envelopes: bool = True,
 ) -> None:
     assert read_clip.name == plan_clip.name
     assert abs(read_clip.time - expected_time) <= beat_tol
@@ -857,6 +858,12 @@ def _assert_clip_matches_plan(
     assert abs(read_clip.loop_end - expected_loop_end) <= beat_tol
     assert read_clip.enable == expected_enable
 
+    allowed_kinds = (
+        ("cc1", "pitch_bend", "channel_pressure", "param", "transpose", "vst3_param")
+        if expect_param_envelopes
+        else ("cc1", "pitch_bend", "channel_pressure")
+    )
+
     if isinstance(plan_clip, NoteClipPlan):
         _assert_notes_equal(plan_clip.notes, read_clip.notes, beat_tol=beat_tol, vel_tol=vel_tol)
         exp_clip_envs = [
@@ -864,7 +871,7 @@ def _assert_clip_matches_plan(
             for e in plan_clip.envelopes
             if e.points
             and not e.is_static_override
-            and e.target_kind in ("cc1", "pitch_bend", "channel_pressure", "param", "transpose", "vst3_param")
+            and e.target_kind in allowed_kinds
         ]
         _assert_envelopes_match(
             exp_clip_envs,
@@ -891,11 +898,17 @@ def _assert_clip_matches_plan(
             for e in plan_clip.envelopes
             if e.points
             and not e.is_static_override
-            and e.target_kind in ("cc1", "pitch_bend", "channel_pressure", "param", "transpose", "vst3_param")
+            and e.target_kind in allowed_kinds
         ]
-        expected_count = len(exp_audio_envs) + (1 if abs(semi_shift) > 1e-9 else 0)
+        has_active_transpose_env = any(
+            e.target_kind == "transpose"
+            or (e.target_kind == "param" and e.param_name in ("pitch", "transpose"))
+            for e in exp_audio_envs
+        )
+        emit_static_transpose = abs(semi_shift) > 1e-9 and not has_active_transpose_env
+        expected_count = len(exp_audio_envs) + (1 if emit_static_transpose else 0)
         assert len(read_clip.envelopes) == expected_count
-        if abs(semi_shift) > 1e-9:
+        if emit_static_transpose:
             assert read_clip.envelopes[0].expression == "transpose"
             assert read_clip.envelopes[0].unit == "semitones"
             assert abs(read_clip.envelopes[0].points[0].value - semi_shift) <= 1e-5
@@ -1099,6 +1112,59 @@ def assert_song_plan_roundtrip(
     tracks_by_id: dict[str, TrackPlan] = {t.track_id: t for t in plan.tracks}
     read_tracks_by_id: dict[str, ReadTrack] = {t.id: t for t in read_proj.tracks}
 
+    # Structural ownership & non-duplication invariants (Defect 3) — checked before track/clip envelope
+    # count assertions so unauthorized parameter/transpose/duplicate <Points> fail with a clear diagnostic.
+    for r_trk_id, r_envs in read_proj.arrangement_envelopes_by_track.items():
+        seen_targets: set[tuple[str, str, int | None, int | None]] = set()
+        for env in r_envs:
+            t_key = (env.parameter, env.expression, env.channel, env.controller)
+            assert t_key not in seen_targets, (
+                f"Duplicate arrangement <Points> target {t_key!r} on track {r_trk_id!r}"
+            )
+            seen_targets.add(t_key)
+
+    for r_trk_id, r_clips in read_proj.arrangement_clips_by_track.items():
+        for r_clip in r_clips:
+            assert all(env.parameter == "" for env in r_clip.envelopes), (
+                f"Arrangement clip {r_clip.name!r} on track {r_trk_id!r} must not contain parameter <Points>"
+            )
+            transpose_envs = [env for env in r_clip.envelopes if env.expression == "transpose"]
+            if r_clip.audio is None:
+                assert not transpose_envs, (
+                    f"Non-audio Arrangement clip {r_clip.name!r} on track {r_trk_id!r} must not contain transpose <Points>"
+                )
+            else:
+                assert len(transpose_envs) <= 1, (
+                    f"Audio Arrangement clip {r_clip.name!r} on track {r_trk_id!r} must have at most 1 transpose <Points>"
+                )
+                if transpose_envs:
+                    t_env = transpose_envs[0]
+                    assert len(t_env.points) == 1 and t_env.points[0].interpolation == "hold", (
+                        f"Audio Arrangement clip {r_clip.name!r} on track {r_trk_id!r} may only contain static hold transpose <Points>"
+                    )
+
+    kit_midi_ids = {
+        f"{t.track_id}_midi" for t in plan.tracks if t.track_type == "kit"
+    }
+    for r_sc in read_proj.scenes:
+        for r_slot in r_sc.slots:
+            if r_slot.clip is None:
+                continue
+            if r_slot.track_id in kit_midi_ids:
+                assert all(
+                    env.parameter == "" and env.expression != "transpose"
+                    for env in r_slot.clip.envelopes
+                ), (
+                    f"Kit MIDI scene clip {r_slot.clip.name!r} on {r_slot.track_id!r} must not target parameters or transpose"
+                )
+            seen_clip_targets: set[tuple[str, str, int | None, int | None]] = set()
+            for env in r_slot.clip.envelopes:
+                c_key = (env.parameter, env.expression, env.channel, env.controller)
+                assert c_key not in seen_clip_targets, (
+                    f"Duplicate scene clip <Points> target {c_key!r} on track {r_slot.track_id!r} in scene {r_sc.name!r}"
+                )
+                seen_clip_targets.add(c_key)
+
     for p_trk, r_trk in zip(plan.tracks, read_proj.tracks):
         assert r_trk.id == p_trk.track_id
         assert r_trk.name == p_trk.name
@@ -1278,6 +1344,7 @@ def assert_song_plan_roundtrip(
                             beat_tol=beat_tol,
                             vel_tol=vel_tol,
                             valid_vst3_param_ids=vst_param_ids_by_track.get(owner_trk.track_id, set()),
+                            expect_param_envelopes=False,
                         )
                 continue
 
@@ -1301,6 +1368,7 @@ def assert_song_plan_roundtrip(
                     beat_tol=beat_tol,
                     vel_tol=vel_tol,
                     valid_vst3_param_ids=vst_param_ids_by_track.get(p_slot.track_id, set()),
+                    expect_param_envelopes=True,
                 )
 
     # Arrangement instances per track
@@ -1361,6 +1429,7 @@ def assert_song_plan_roundtrip(
                         beat_tol=beat_tol,
                         vel_tol=vel_tol,
                         valid_vst3_param_ids=vst_param_ids_by_track.get(p_trk.track_id, set()),
+                        expect_param_envelopes=False,
                     )
             continue
 
@@ -1381,6 +1450,7 @@ def assert_song_plan_roundtrip(
                 beat_tol=beat_tol,
                 vel_tol=vel_tol,
                 valid_vst3_param_ids=vst_param_ids_by_track.get(p_trk.track_id, set()),
+                expect_param_envelopes=False,
             )
 
     # Markers

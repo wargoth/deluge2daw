@@ -159,11 +159,16 @@ def _build_clip_envelope_points_elements(
     *,
     ids: IdAllocator | None = None,
     owner_key: str | None = None,
+    include_param_envelopes: bool = True,
 ) -> list[ET.Element]:
     """Build clip-level `<Points>` elements for expression (`cc1`, `pitch_bend`, `channel_pressure`, `transpose`) and parameter automation."""
     elements: list[ET.Element] = []
     for env in envelopes:
         if not env.points or env.is_static_override:
+            continue
+        if not include_param_envelopes and (
+            env.target_kind in ("param", "vst3_param", "transpose")
+        ):
             continue
         if env.target_kind == "cc1":
             pts_el = ET.Element(
@@ -282,6 +287,7 @@ def _build_note_clip_element(
     enable: bool,
     ids: IdAllocator | None = None,
     owner_key: str | None = None,
+    include_param_envelopes: bool = True,
 ) -> ET.Element:
     """Build a `<Clip>` element for a `NoteClipPlan`, respecting the single-child `<Clip>` XSD rule."""
     attrs: dict[str, str] = {
@@ -308,6 +314,7 @@ def _build_note_clip_element(
         clip.envelopes,
         ids=ids,
         owner_key=owner_key or clip.track_id,
+        include_param_envelopes=include_param_envelopes,
     )
     if not env_elements:
         clip_el.append(notes_el)
@@ -465,6 +472,7 @@ def _build_audio_clip_element(
     bundle_audio: bool = True,
     ids: IdAllocator | None = None,
     owner_key: str | None = None,
+    include_param_envelopes: bool = True,
 ) -> ET.Element:
     """Build a `<Clip>` element for an `AudioClipPlan` with `<Warps><Audio><File/></Audio><Warp/></Warps>`."""
     attrs: dict[str, str] = {
@@ -506,17 +514,26 @@ def _build_audio_clip_element(
         bundle_audio=bundle_audio,
     )
 
-    extra_pts_els: list[ET.Element] = []
-    if transpose_pts_el is not None:
-        extra_pts_els.append(transpose_pts_el)
-
-    extra_pts_els.extend(
-        _build_clip_envelope_points_elements(
-            clip.envelopes,
-            ids=ids,
-            owner_key=owner_key or clip.track_id,
-        )
+    clip_env_els = _build_clip_envelope_points_elements(
+        clip.envelopes,
+        ids=ids,
+        owner_key=owner_key or clip.track_id,
+        include_param_envelopes=include_param_envelopes,
     )
+    has_active_transpose_env = include_param_envelopes and any(
+        env.points
+        and not env.is_static_override
+        and (
+            env.target_kind == "transpose"
+            or (env.target_kind == "param" and env.param_name in ("pitch", "transpose"))
+        )
+        for env in clip.envelopes
+    )
+
+    extra_pts_els: list[ET.Element] = []
+    if transpose_pts_el is not None and not has_active_transpose_env:
+        extra_pts_els.append(transpose_pts_el)
+    extra_pts_els.extend(clip_env_els)
 
     if extra_pts_els:
         lanes_el = ET.SubElement(clip_el, "Lanes", {"timeUnit": "beats"})
@@ -1712,6 +1729,7 @@ def build_project_element(
                             enable=inst_enabled,
                             ids=alloc,
                             owner_key=trk.track_id,
+                            include_param_envelopes=False,
                         )
                     )
             continue
@@ -1742,6 +1760,7 @@ def build_project_element(
                         enable=inst_enabled,
                         ids=alloc,
                         owner_key=trk.track_id,
+                        include_param_envelopes=False,
                     )
                 )
             elif isinstance(inst.clip, AudioClipPlan):
@@ -1757,6 +1776,7 @@ def build_project_element(
                         bundle_audio=eff_bundle_audio,
                         ids=alloc,
                         owner_key=trk.track_id,
+                        include_param_envelopes=False,
                     )
                 )
 
@@ -1851,6 +1871,7 @@ def build_project_element(
                                 enable=slot.clip.enable,
                                 ids=alloc,
                                 owner_key=owner_trk.track_id,
+                                include_param_envelopes=False,
                             )
                         )
                 continue

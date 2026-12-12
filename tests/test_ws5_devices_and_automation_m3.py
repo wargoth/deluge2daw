@@ -517,20 +517,20 @@ def test_ws53_parameter_automation_hold_vs_linear_and_unmapped_notices() -> None
     assert "t0_ch_send_reverb_vol" in t0_arr_envs
     assert "transpose" in t0_arr_envs
 
-    # Check Volume points: point 0 = hold, point 1 = linear, point 2 = hold
+    # Check Volume points: Deluge node[1] is linear (0->1), node[2] is hold (1->2) -> outgoing ["linear", "hold", "hold"]
     vol_env = t0_arr_envs["t0_ch_vol"]
     assert vol_env.unit == "linear"
     assert [p.time for p in vol_env.points] == pytest.approx([0.0, 1.0, 2.0])
-    assert [p.interpolation for p in vol_env.points] == ["hold", "linear", "hold"]
+    assert [p.interpolation for p in vol_env.points] == ["linear", "hold", "hold"]
     assert vol_env.points[0].value == pytest.approx(deluge_volume_to_linear(0), abs=1e-5)
     assert vol_env.points[1].value == pytest.approx(deluge_volume_to_linear(0x40000000), abs=1e-5)
     assert vol_env.points[2].value == pytest.approx(deluge_volume_to_linear(0x7FFFFFFF), abs=1e-5)
 
-    # Check Equalizer LPF Freq points: point 0 = hold (at 0.0), point 1 = linear (at 2.0 beats)
+    # Check Equalizer LPF Freq points: Deluge node[1] is linear (0->2) -> outgoing ["linear", "hold"]
     lpf_env = t0_arr_envs["t0_eq_lpf_freq"]
     assert lpf_env.unit == "hertz"
     assert [p.time for p in lpf_env.points] == pytest.approx([0.0, 2.0])
-    assert [p.interpolation for p in lpf_env.points] == ["hold", "linear"]
+    assert [p.interpolation for p in lpf_env.points] == ["linear", "hold"]
     assert lpf_env.points[0].value == pytest.approx(deluge_freq_to_hz(0), rel=1e-4)
     assert lpf_env.points[1].value == pytest.approx(deluge_freq_to_hz(0x60000000), rel=1e-4)
 

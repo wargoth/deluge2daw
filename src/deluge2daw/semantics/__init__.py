@@ -4,6 +4,15 @@ from deluge2daw.semantics.arrangement import (
     WHITE_CLIP_COLOUR_HEX,
     build_arrangement,
 )
+from deluge2daw.semantics.curves import (
+    DEFAULT_AUTOMATION_SIMPLIFY_EPS,
+    evaluate_outgoing_curve,
+    shift_incoming_to_outgoing_flags,
+    simplify_envelope_points,
+    simplify_mpe_points,
+    slice_outgoing_mpe_window,
+    tile_clip_envelope_for_instance,
+)
 from deluge2daw.semantics.ir_plan import (
     ArrangerClipPlan,
     AudioClipPlan,
@@ -105,6 +114,7 @@ from deluge2daw.semantics.vst3_params import (
 )
 
 __all__ = [
+    "DEFAULT_AUTOMATION_SIMPLIFY_EPS",
     "DEFAULT_SECTION_COLOURS",
     "DELUGE_FX_PARAM_MAP",
     "DELUGE_SYNTH_PARAM_MAP",
@@ -162,6 +172,7 @@ __all__ = [
     "effective_row_period_beats",
     "effective_row_period_ticks",
     "ensure_reversed_sample",
+    "evaluate_outgoing_curve",
     "expand_kit_clip_audio_hits",
     "expand_kit_notes_and_audio_hits",
     "format_bundled_audio_path",
@@ -187,9 +198,14 @@ __all__ = [
     "sanitize_archive_sample_path",
     "scale_deluge_param_value",
     "scale_deluge_q31_to_vst3_norm",
+    "shift_incoming_to_outgoing_flags",
+    "simplify_envelope_points",
+    "simplify_mpe_points",
+    "slice_outgoing_mpe_window",
     "split_fill",
     "ticks_to_beats",
     "ticks_to_fraction_beats",
+    "tile_clip_envelope_for_instance",
     "transform_note_position_in_pass",
     "unroll_instrument_clip",
 ]
