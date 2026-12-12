@@ -87,6 +87,7 @@ from deluge2daw.semantics.session import (
 )
 from deluge2daw.semantics.unroll import (
     build_param_curve_envelopes,
+    deluge_audio_clip_attack_to_sec,
     deluge_comp_attack_to_sec,
     deluge_comp_ratio,
     deluge_comp_release_to_sec,
@@ -570,12 +571,8 @@ def _build_audio_clip_plan(
         play_start_beats = math.fmod(play_start_beats, len_beats)
     has_overdubs = bool(clip.overdubs or clip.overdubs_should_clone_audio_track)
 
-    # Fade-in from attack when attack > -2147483648
-    fade_in_sec = 0.0
-    if clip.attack > -2147483648:
-        knob = deluge_int32_to_knob_pos(clip.attack)
-        if knob > -64:
-            fade_in_sec = max(0.0, ((knob + 64) / 128.0) * 2.0)
+    # Fade-in from Deluge's exponential AudioClip envelope attack curve
+    fade_in_sec = deluge_audio_clip_attack_to_sec(clip.attack)
 
     if plugin_kind in ("deluge-synth", "deluge-fx"):
         envelopes: list[EnvelopePlan] = _build_vst_clip_param_envelopes(

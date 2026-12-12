@@ -77,6 +77,7 @@ from deluge2daw.semantics.transform import (
 from deluge2daw.semantics.unroll import (
     MAX_UNROLL_BARS_DEFAULT,
     build_param_curve_envelopes,
+    deluge_audio_clip_attack_to_sec,
     deluge_pitch_to_semitones,
     effective_row_period_beats,
     effective_row_period_ticks,
@@ -143,6 +144,7 @@ __all__ = [
     "choke_truncate",
     "compute_drum_hit_duration_beats",
     "compute_drum_hit_warp_end_sec",
+    "deluge_audio_clip_attack_to_sec",
     "deluge_colour_to_hex",
     "deluge_comp_attack_to_sec",
     "deluge_comp_ratio",

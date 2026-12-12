@@ -31,6 +31,7 @@ from deluge2daw.semantics import (
     aiff_to_wav_bytes,
     build_song_plan,
     compute_drum_hit_duration_beats,
+    deluge_audio_clip_attack_to_sec,
     deluge_pan_to_norm,
     deluge_volume_to_linear,
     ensure_reversed_sample,
@@ -270,7 +271,7 @@ def test_ws42_audio_clip_warps_transpose_lanes_reversed_zone_and_overdubs(
         <!-- loop1.wav has 88200 frames (2.0s @ 44100 Hz).
              Sub-region [0, 22050] (first 0.5s) with reversed=1 must mirror to [66150, 88200] = [1.5s, 2.0s]!
              transpose=-3, cents=50 -> -2.5 semitones wrapped in <Lanes timeUnit="beats">.
-             attack=0 -> fade_in_sec = 1.0s. overdubs=1, playStart=96 ticks (1.0 beat). -->
+             attack=0 -> fade_in_sec = 8388608 / (4096 * 44100) ~= 0.0464399s. overdubs=1, playStart=96 ticks (1.0 beat). -->
         <audioClip
             trackName="REV_TRK"
             filePath="SAMPLES/AUDIO/loop1.wav"
@@ -299,7 +300,9 @@ def test_ws42_audio_clip_warps_transpose_lanes_reversed_zone_and_overdubs(
     assert aclip.end_sample_pos == 88200
     assert aclip.zone_start_sec == pytest.approx(1.5)
     assert aclip.zone_end_sec == pytest.approx(2.0)
-    assert aclip.fade_in_sec == pytest.approx(1.0)
+    expected_fade_in_sec = 0.046439909297052155
+    assert aclip.attack_raw == 0
+    assert aclip.fade_in_sec == pytest.approx(expected_fade_in_sec, rel=1e-7)
     assert aclip.play_start_beats == pytest.approx(1.0)
     assert aclip.loop_start_beats == pytest.approx(0.0)
     assert aclip.loop_end_beats == pytest.approx(4.0)
@@ -319,7 +322,7 @@ def test_ws42_audio_clip_warps_transpose_lanes_reversed_zone_and_overdubs(
     sc_clip_el = proj_el.find("./Scenes/Scene/Lanes/ClipSlot/Clip")
     assert sc_clip_el is not None
     assert sc_clip_el.attrib["fadeTimeUnit"] == "seconds"
-    assert float(sc_clip_el.attrib["fadeInTime"]) == pytest.approx(1.0)
+    assert float(sc_clip_el.attrib["fadeInTime"]) == pytest.approx(expected_fade_in_sec)
     assert float(sc_clip_el.attrib["playStart"]) == pytest.approx(1.0)
     assert float(sc_clip_el.attrib["loopStart"]) == pytest.approx(0.0)
     assert float(sc_clip_el.attrib["loopEnd"]) == pytest.approx(4.0)
@@ -370,6 +373,78 @@ def test_ws42_audio_clip_warps_transpose_lanes_reversed_zone_and_overdubs(
     unbundled_sc_clip = read_unbundled.scenes[0].slots[0].clip
     assert unbundled_sc_clip is not None and unbundled_sc_clip.audio is not None
     assert unbundled_sc_clip.audio.external is True
+
+
+@pytest.mark.parametrize(
+    ("attack_raw", "expected_sec"),
+    [
+        (-2147483649, 0.0),
+        (-2147483648, 0.0),
+        (-2147483647, 0.00018140589756529668),
+        (-1546188233, 0.0008569561141696815),
+        (0, 0.046439909297052155),
+        (2147483647, 11.888616657251422),
+        (1 << 40, 11.888616657251422),
+    ],
+)
+def test_ws42_deluge_audio_clip_attack_to_sec_curve(attack_raw: int, expected_sec: float) -> None:
+    """Verify Deluge exponential AudioClip::attack curve across clamped bounds, pre-margin default, and midpoint."""
+    assert deluge_audio_clip_attack_to_sec(attack_raw) == pytest.approx(expected_sec, rel=1e-9)
+
+
+def test_ws42_audio_clip_fade_in_emission_and_roundtrip() -> None:
+    """Verify end-to-end fadeInTime XML emission and round-trip for no-attack and pre-margin default."""
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <audioTrack name="DRY_TRK" />
+        <audioTrack name="PREMARGIN_TRK" />
+    </instruments>
+    <sections>
+        <section id="0" numRepeats="1" />
+    </sections>
+    <sessionClips>
+        <audioClip
+            trackName="DRY_TRK"
+            filePath="SAMPLES/AUDIO/loop1.wav"
+            startSamplePos="0"
+            endSamplePos="88200"
+            attack="-2147483648"
+            length="384"
+            section="0" />
+        <audioClip
+            trackName="PREMARGIN_TRK"
+            filePath="SAMPLES/AUDIO/loop1.wav"
+            startSamplePos="2086"
+            endSamplePos="88200"
+            attack="-1546188233"
+            length="384"
+            section="0" />
+    </sessionClips>
+</song>"""
+    song = parse_song_xml(xml)
+    plan = build_song_plan(song, sd_root=SD_ROOT_DIR, title="Audio FadeIn Test")
+
+    dry_clip = plan.tracks[0].session_clips[0]
+    pre_clip = plan.tracks[1].session_clips[0]
+    assert isinstance(dry_clip, AudioClipPlan)
+    assert isinstance(pre_clip, AudioClipPlan)
+    assert dry_clip.attack_raw == -2147483648
+    assert dry_clip.fade_in_sec == 0.0
+    assert pre_clip.attack_raw == -1546188233
+    assert pre_clip.fade_in_sec == pytest.approx(0.0008569561141696815, rel=1e-9)
+
+    proj_el, _ = build_project_element(plan)
+    validate_project_xml(serialize_xml_element(proj_el))
+    clip_els = proj_el.findall("./Scenes/Scene/Lanes/ClipSlot/Clip")
+    assert len(clip_els) == 2
+    assert "fadeInTime" not in clip_els[0].attrib
+    assert "fadeTimeUnit" not in clip_els[0].attrib
+    assert clip_els[1].attrib["fadeTimeUnit"] == "seconds"
+    assert float(clip_els[1].attrib["fadeInTime"]) == pytest.approx(0.0008569561141696815, rel=1e-6)
+
+    read_proj = read_dawproject(build_dawproject_bytes(plan, bundle_audio=False))
+    assert_song_plan_roundtrip(plan, read_proj)
 
 
 # ---------------------------------------------------------------------------

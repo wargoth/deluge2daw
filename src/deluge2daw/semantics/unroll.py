@@ -91,6 +91,25 @@ def deluge_comp_threshold_to_db(value: int) -> float:
     return max(-60.0, min(0.0, -60.0 + norm * 60.0))
 
 
+def deluge_audio_clip_attack_to_sec(attack: int) -> float:
+    """Convert Deluge `AudioClip::attack` (`int32`) to fade-in duration in seconds.
+
+    Matches `AudioOutput::renderGlobalEffectableForClip` (`audio_output.cpp:149-154`):
+      - `attack <= -2147483648` -> `0.0` (skips attack stage, `directlyToDecay = true`)
+      - otherwise `rate = 4096 * 2^(-(attack / 4) / 2^26)` and envelope completes at `pos = 8388608`
+        samples (`kSampleRate = 44100`), giving `8388608 / (rate * 44100)` seconds (~0.86 ms at the
+        default pre-margin anti-click value `-1546188233`, ~46.4 ms at `0`, ~11.89 s at `2147483647`).
+    """
+    raw = int(attack)
+    if raw <= -2147483648:
+        return 0.0
+    raw = min(raw, 2147483647)
+    # C++ signed integer division truncates toward zero: -(raw / 4)
+    adj = -(raw // 4) if raw >= 0 else ((-raw) // 4)
+    rate = 4096.0 * (2.0 ** (adj / float(1 << 26)))
+    return 8388608.0 / (rate * 44100.0)
+
+
 def deluge_comp_attack_to_sec(value: int) -> float:
     """Convert a Deluge compressor attack param to `[0.0001, 0.5]` seconds."""
     if value == 0:

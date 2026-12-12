@@ -873,6 +873,12 @@ def _assert_clip_matches_plan(
             valid_vst3_param_ids=valid_vst3_param_ids,
         )
     elif isinstance(plan_clip, AudioClipPlan):
+        if plan_clip.fade_in_sec > 0.0:
+            assert read_clip.fade_time_unit == "seconds"
+            assert abs(read_clip.fade_in_time - plan_clip.fade_in_sec) <= 1e-6
+        else:
+            assert read_clip.fade_time_unit == ""
+            assert abs(read_clip.fade_in_time) <= 1e-9
         assert read_clip.audio is not None
         assert len(read_clip.audio.warps) == 2
         assert abs(read_clip.audio.warps[0].time - 0.0) <= beat_tol
