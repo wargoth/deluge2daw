@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+import math
 import random
 from typing import TypeVar, overload
 
 from deluge2daw.deluge.ir import FillMode
+from deluge2daw.semantics.curves import DEFAULT_AUTOMATION_SIMPLIFY_EPS
 from deluge2daw.semantics.ir_plan import (
     ConversionNotice,
     KitDrumPlan,
@@ -37,8 +39,13 @@ class SemanticPolicy:
     bundle_audio: bool = True
     max_unroll_bars: int = MAX_UNROLL_BARS_DEFAULT
     choke_truncate_enabled: bool = True
+    automation_simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS
 
     def __post_init__(self) -> None:
+        if not math.isfinite(self.automation_simplify_eps) or self.automation_simplify_eps < 0.0:
+            raise ValueError(
+                f"Invalid automation_simplify_eps {self.automation_simplify_eps!r}; expected finite float >= 0.0"
+            )
         pm = (self.prob_mode or "keep").strip().lower()
         if pm not in ("keep", "seed"):
             raise ValueError(f"Unsupported prob_mode {self.prob_mode!r}; expected 'keep' or 'seed'")

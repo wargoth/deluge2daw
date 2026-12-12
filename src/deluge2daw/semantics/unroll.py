@@ -13,10 +13,16 @@ from deluge2daw.deluge.ir import (
     FillMode,
     InstrumentClip,
     IteranceSpec,
-    MpePoint,
     NoteEvent,
     NoteRow,
     ParamCurve,
+)
+from deluge2daw.semantics.curves import (
+    DEFAULT_AUTOMATION_SIMPLIFY_EPS,
+    native_param_value_scale,
+    shift_incoming_to_outgoing_flags,
+    simplify_envelope_points,
+    slice_outgoing_mpe_window,
 )
 from deluge2daw.semantics.ir_plan import (
     ConversionNotice,
@@ -318,53 +324,54 @@ def _extract_note_mpe_points(
     ppq: int,
     bend_range_mpe: int,
     reversing_now: bool,
+    *,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
 ) -> tuple[tuple[MpePointPlan, ...], tuple[MpePointPlan, ...], tuple[MpePointPlan, ...]]:
     """Extract per-note MPE curves (`pitchBend`, `yExpression` -> timbre, `pressure`) relative to note start."""
     if expr_data is None:
         return (), (), ()
 
-    note_end = note_pos_ticks + note_dur_ticks
-
-    def _slice_points(
-        pts: tuple[MpePoint, ...],
-        mode: str,
-    ) -> tuple[MpePointPlan, ...]:
-        matched: list[MpePointPlan] = []
-        for pt in pts:
-            if note_pos_ticks <= pt.pos_ticks <= note_end:
-                rel_ticks = (
-                    (note_end - pt.pos_ticks)
-                    if reversing_now
-                    else (pt.pos_ticks - note_pos_ticks)
-                )
-                rel_ticks = max(0, min(note_dur_ticks, rel_ticks))
-                rel_beats = ticks_to_beats(rel_ticks, ppq)
-                if mode == "pitch_bend":
-                    val = int32_to_pitch_bend_semitones(pt.value, bend_range_mpe)
-                else:
-                    val = pt.unipolar_7bit / 127.0
-                matched.append(
-                    MpePointPlan(
-                        time_beats=rel_beats,
-                        value=val,
-                        raw_value=pt.value,
-                        bipolar_7bit=pt.bipolar_7bit,
-                        unipolar_7bit=pt.unipolar_7bit,
-                        is_interpolated=pt.is_interpolated,
-                    )
-                )
-        matched.sort(key=lambda p: p.time_beats)
-        return tuple(matched)
-
-    pb = _slice_points(expr_data.pitch_bend_points, "pitch_bend")
-    timbre = _slice_points(expr_data.y_expression_points, "timbre")
-    pressure = _slice_points(expr_data.pressure_points, "pressure")
+    pb = slice_outgoing_mpe_window(
+        expr_data.pitch_bend_points,
+        note_pos_ticks=note_pos_ticks,
+        note_dur_ticks=note_dur_ticks,
+        ppq=ppq,
+        mode="pitch_bend",
+        bend_range_mpe=bend_range_mpe,
+        monophonic=False,
+        reversing_now=reversing_now,
+        simplify_eps=simplify_eps,
+    )
+    timbre = slice_outgoing_mpe_window(
+        expr_data.y_expression_points,
+        note_pos_ticks=note_pos_ticks,
+        note_dur_ticks=note_dur_ticks,
+        ppq=ppq,
+        mode="timbre",
+        bend_range_mpe=bend_range_mpe,
+        monophonic=False,
+        reversing_now=reversing_now,
+        simplify_eps=simplify_eps,
+    )
+    pressure = slice_outgoing_mpe_window(
+        expr_data.pressure_points,
+        note_pos_ticks=note_pos_ticks,
+        note_dur_ticks=note_dur_ticks,
+        ppq=ppq,
+        mode="pressure",
+        bend_range_mpe=bend_range_mpe,
+        monophonic=True,
+        reversing_now=reversing_now,
+        simplify_eps=simplify_eps,
+    )
     return pb, timbre, pressure
 
 
 def build_param_curve_envelopes(
     param_source: Mapping[str, ParamCurve],
     ppq: int,
+    *,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
 ) -> tuple[EnvelopePlan, ...]:
     """Convert automated `ParamCurve`s on a clip into `EnvelopePlan`s."""
     envelopes: list[EnvelopePlan] = []
@@ -373,19 +380,26 @@ def build_param_curve_envelopes(
         if not curve.is_automated:
             continue
         mapped = scale_deluge_param_value(pname, curve.current_value)
+        out_flags = shift_incoming_to_outgoing_flags([pt.is_interpolated for pt in curve.points])
         if mapped is not None:
             canon_name, target_kind, unit, _ = mapped
             if canon_name in seen_mapped_targets:
                 continue
             seen_mapped_targets.add(canon_name)
-            pts = tuple(
+            raw_pts = tuple(
                 EnvelopePointPlan(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=pt_mapped[3] if (pt_mapped := scale_deluge_param_value(pname, pt.value)) is not None else 0.0,
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in curve.points
+                for pt, out_interp in zip(curve.points, out_flags)
+            )
+            pts = simplify_envelope_points(
+                raw_pts,
+                unit=unit,
+                value_scale=native_param_value_scale(canon_name, unit),
+                eps=simplify_eps,
             )
             envelopes.append(
                 EnvelopePlan(
@@ -401,9 +415,9 @@ def build_param_curve_envelopes(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=(pt.value / float(1 << 31) + 1.0) * 0.5,
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in curve.points
+                for pt, out_interp in zip(curve.points, out_flags)
             )
             envelopes.append(
                 EnvelopePlan(
@@ -419,70 +433,75 @@ def build_param_curve_envelopes(
 def _build_clip_expression_envelopes(
     clip: InstrumentClip,
     ppq: int,
+    *,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
 ) -> tuple[EnvelopePlan, ...]:
     """Convert clip-level monophonic `<expressionData>` and automated clip params into `EnvelopePlan`s."""
     envelopes: list[EnvelopePlan] = []
     expr = clip.expression_data
     if expr is not None:
         if expr.pitch_bend_points:
-            pts = tuple(
+            out_flags = shift_incoming_to_outgoing_flags([pt.is_interpolated for pt in expr.pitch_bend_points])
+            raw_pts = tuple(
                 EnvelopePointPlan(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=int32_to_pitch_bend_semitones(pt.value, clip.bend_range),
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in expr.pitch_bend_points
+                for pt, out_interp in zip(expr.pitch_bend_points, out_flags)
             )
             envelopes.append(
                 EnvelopePlan(
                     param_name="pitchBend",
                     target_kind="pitch_bend",
                     unit="semitones",
-                    points=pts,
+                    points=simplify_envelope_points(raw_pts, unit="semitones", eps=simplify_eps),
                 )
             )
         if expr.y_expression_points:
             # Firmware sends clip-level monophonic yExpression as CC1 Mod Wheel (midi_instrument.cpp:298-308)
-            pts = tuple(
+            out_flags = shift_incoming_to_outgoing_flags([pt.is_interpolated for pt in expr.y_expression_points])
+            raw_pts = tuple(
                 EnvelopePointPlan(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=pt.unipolar_7bit / 127.0,
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in expr.y_expression_points
+                for pt, out_interp in zip(expr.y_expression_points, out_flags)
             )
             envelopes.append(
                 EnvelopePlan(
                     param_name="yExpression",
                     target_kind="cc1",
                     unit="normalized",
-                    points=pts,
+                    points=simplify_envelope_points(raw_pts, unit="normalized", eps=simplify_eps),
                     controller=1,
                 )
             )
         if expr.pressure_points:
-            pts = tuple(
+            out_flags = shift_incoming_to_outgoing_flags([pt.is_interpolated for pt in expr.pressure_points])
+            raw_pts = tuple(
                 EnvelopePointPlan(
                     time_beats=ticks_to_beats(pt.pos_ticks, ppq),
                     value=pt.unipolar_7bit / 127.0,
                     raw_value=pt.value,
-                    is_interpolated=pt.is_interpolated,
+                    is_interpolated=out_interp,
                 )
-                for pt in expr.pressure_points
+                for pt, out_interp in zip(expr.pressure_points, out_flags)
             )
             envelopes.append(
                 EnvelopePlan(
                     param_name="pressure",
                     target_kind="channel_pressure",
                     unit="normalized",
-                    points=pts,
+                    points=simplify_envelope_points(raw_pts, unit="normalized", eps=simplify_eps),
                 )
             )
 
     param_source = clip.sound_params or clip.kit_params or clip.params
-    envelopes.extend(build_param_curve_envelopes(param_source, ppq))
+    envelopes.extend(build_param_curve_envelopes(param_source, ppq, simplify_eps=simplify_eps))
     return tuple(envelopes)
 
 
@@ -548,6 +567,8 @@ def unroll_instrument_clip(
     is_kit: bool | None = None,
     max_unroll_bars: int = MAX_UNROLL_BARS_DEFAULT,
     arrangement_length_ticks: int | None = None,
+    *,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
 ) -> tuple[NoteClipPlan, tuple[ConversionNotice, ...]]:
     """Unroll an `InstrumentClip` into a `NoteClipPlan` (in beats) plus any conversion notices.
 
@@ -645,7 +666,7 @@ def unroll_instrument_clip(
         n.iterance.is_last for row, _, _, _, _, _ in rows_with_notes for n in row.notes
     )
 
-    envelopes = _build_clip_expression_envelopes(clip, ppq)
+    envelopes = _build_clip_expression_envelopes(clip, ppq, simplify_eps=simplify_eps)
 
     # Fixed-length Arrangement Instance unrolling (resolves LAST iterance into [(K-1)*L, K*L))
     if arrangement_length_ticks is not None:
@@ -695,6 +716,7 @@ def unroll_instrument_clip(
                         ppq,
                         clip.bend_range_mpe,
                         reversing_now,
+                        simplify_eps=simplify_eps,
                     )
                     nplan = _build_note_plan(
                         note=note,
@@ -794,6 +816,7 @@ def unroll_instrument_clip(
                     ppq,
                     clip.bend_range_mpe,
                     reversing_now,
+                    simplify_eps=simplify_eps,
                 )
 
                 if note.iterance.is_last:

@@ -34,7 +34,7 @@ class ConversionNotice:
 
 @dataclass(frozen=True)
 class MpePointPlan:
-    """Per-note MPE or expression automation point in beats (relative to note start)."""
+    """Per-note MPE or expression automation point in beats (relative to note start; outgoing interpolation)."""
 
     time_beats: float
     value: float
@@ -46,7 +46,7 @@ class MpePointPlan:
 
 @dataclass(frozen=True)
 class EnvelopePointPlan:
-    """Clip-level or track-level automation envelope node in beats."""
+    """Clip-level or track-level automation envelope node in beats (outgoing interpolation)."""
 
     time_beats: float
     value: float
