@@ -288,9 +288,13 @@ def categorize_notice(notice: ConversionNotice) -> str:
     if code in (
         "DELUGE_VST_SYNTH_MAPPED",
         "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED",
+        "DELUGE_VST_EMBEDDED_AUDIO",
+        "DELUGE_VST_SAMPLE_STRETCH_APPROX",
         "DELUGE_FX_MAPPED",
     ):
         return "Approximations & Instrument Mapping"
+    if code == "DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE":
+        return "Missing Samples & Audio"
     if "SAMPLE" in code or "AUDIO" in code:
         return "Missing Samples & Audio"
     if (
@@ -571,8 +575,9 @@ def render_conversion_report(
     if plan.synth_plugin == "deluge-vst":
         lines.append(
             "DAWproject 1.0 has no built-in synthesizer or sampler instrument schema; "
-            '`SoundOutput` tracks map to `DelugeSynth` VST3 instrument instances (`plugins/*.vstpreset`) '
-            'when `synth_plugin="deluge-vst"`, while `SynthDrum` rows in kits remain `notes`-only tracks. '
+            "`SoundOutput` tracks map to `DelugeSynth` VST3 instrument instances (`plugins/*.vstpreset`) "
+            'when `synth_plugin="deluge-vst"`, embedding resolved wavetables and samples directly inside '
+            "`plugins/*.vstpreset`, while `SynthDrum` rows in kits remain `notes`-only tracks. "
             "Patch parameters are summarized below for reference:"
         )
     else:

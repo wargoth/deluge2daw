@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import struct
 
+_ASCII_WHITESPACE = " \t\r\n\f\v"
 _SLUG_INVALID_RE: re.Pattern[str] = re.compile(r"[^A-Za-z0-9_-]+")
 
 # WAVE_FORMAT_EXTENSIBLE SubFormat GUID prefixes (first 4 bytes little-endian)
@@ -30,8 +31,12 @@ class AudioFileInfo:
 
 
 def normalize_deluge_sample_path(raw_path: str) -> str:
-    """Normalize a Deluge SD-card sample path (`\\` -> `/`, strip leading slashes)."""
-    cleaned = (raw_path or "").strip().replace("\\", "/")
+    """Normalize a Deluge SD-card sample path (`\\` -> `/`, strip leading slashes, collapse `//`)."""
+    raw = raw_path or ""
+    if "\x00" in raw:
+        raise ValueError("Sample path must not contain NUL bytes")
+    cleaned = raw.strip(_ASCII_WHITESPACE).replace("\\", "/")
+    cleaned = re.sub(r"/+", "/", cleaned)
     while cleaned.startswith("/"):
         cleaned = cleaned[1:]
     return cleaned

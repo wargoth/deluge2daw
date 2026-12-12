@@ -15,25 +15,42 @@ import pytest
 from xmlschema import XMLSchemaValidationError
 
 from deluge2daw.dawproject import (
+    ASSET_ENCODING_RAW,
+    ASSET_KIND_AUTO,
+    ASSET_KIND_SAMPLE,
+    ASSET_KIND_WAVETABLE,
     DELUGE_SYNTH_COMPONENT_CID,
     DELUGE_SYNTH_NAME,
     DELUGE_SYNTH_VENDOR,
     DELUGE_SYNTH_VERSION,
+    DVST_HEADER_SIZE,
+    DVST_MAGIC,
+    DVST_VERSION,
+    MAX_EMBEDDED_ASSETS,
+    MAX_EMBEDDED_ASSET_BYTES,
+    MAX_EMBEDDED_KEY_BYTES,
+    MAX_EMBEDDED_TOTAL_BYTES,
+    MAX_EMBEDDED_XML_BYTES,
     VSTPRESET_HEADER_SIZE,
     VSTPRESET_MAGIC,
     VSTPRESET_VERSION,
+    EmbeddedAudioAsset,
     VstPreset,
     assert_song_plan_roundtrip,
     build_dawproject_bytes,
+    build_deluge_synth_comp_state,
     build_project_xml,
     build_vstpreset_bytes,
+    canonicalize_embedded_asset_key,
     package_dawproject_bytes,
+    parse_deluge_synth_comp_state,
     parse_vstpreset_bytes,
     read_dawproject,
     validate_dawproject_zip,
     validate_project_xml,
     write_dawproject,
 )
+from deluge2daw.semantics.samples import normalize_deluge_sample_path
 from deluge2daw.deluge import (
     DelaySpec,
     DelugeSong,
@@ -41,6 +58,8 @@ from deluge2daw.deluge import (
     LfoSpec,
     OscSpec,
     ParamCurve,
+    SampleRange,
+    SampleZone,
     SoundOutput,
     UnisonSpec,
     build_deluge_vst_state_xml,
@@ -268,6 +287,275 @@ def test_ws7_vstpreset_parse_rejects_corrupt_and_out_of_bounds_inputs() -> None:
     dup_chunk[two_list_off + 8 + 20 : two_list_off + 8 + 24] = b"Comp"
     with pytest.raises(ValueError, match="Duplicate chunk ID"):
         parse_vstpreset_bytes(bytes(dup_chunk))
+
+
+# ---------------------------------------------------------------------------
+# WS0 (DVST v2 Comp Envelope) tests: canonicalization, golden vector, negative
+# ---------------------------------------------------------------------------
+
+_DVST_V2_GOLDEN_XML = '<delugeVstState version="1" patchName="Golden"/>'
+_DVST_V2_GOLDEN_BYTES = bytes(
+    [
+        0x44, 0x56, 0x53, 0x54,  # magic = "DVST"
+        0x02, 0x00, 0x00, 0x00,  # version = 2
+        0x00, 0x00, 0x00, 0x00,  # flags = 0
+        0x30, 0x00, 0x00, 0x00,  # xml_length = 48
+        0x02, 0x00, 0x00, 0x00,  # asset_count = 2
+        0x00, 0x00, 0x00, 0x00,  # reserved = 0
+        # XML bytes (48 bytes)
+        0x3C, 0x64, 0x65, 0x6C, 0x75, 0x67, 0x65, 0x56, 0x73, 0x74, 0x53, 0x74,
+        0x61, 0x74, 0x65, 0x20, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6F, 0x6E, 0x3D,
+        0x22, 0x31, 0x22, 0x20, 0x70, 0x61, 0x74, 0x63, 0x68, 0x4E, 0x61, 0x6D,
+        0x65, 0x3D, 0x22, 0x47, 0x6F, 0x6C, 0x64, 0x65, 0x6E, 0x22, 0x2F, 0x3E,
+        # Record 0: key="SAMPLES/Piano/C3.aif" (len=20), kind=1, enc=0, data="SMP\x00" (len=4)
+        0x14, 0x00, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00,
+        0x53, 0x41, 0x4D, 0x50, 0x4C, 0x45, 0x53, 0x2F, 0x50, 0x69,
+        0x61, 0x6E, 0x6F, 0x2F, 0x43, 0x33, 0x2E, 0x61, 0x69, 0x66,
+        0x53, 0x4D, 0x50, 0x00,
+        # Record 1: key="SAMPLES/Wavetables/Saw.wav" (len=26), kind=2, enc=0, data="WT\x01\x02" (len=4)
+        0x1A, 0x00, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00,
+        0x53, 0x41, 0x4D, 0x50, 0x4C, 0x45, 0x53, 0x2F, 0x57, 0x61,
+        0x76, 0x65, 0x74, 0x61, 0x62, 0x6C, 0x65, 0x73, 0x2F, 0x53,
+        0x61, 0x77, 0x2E, 0x77, 0x61, 0x76,
+        0x57, 0x54, 0x01, 0x02,
+    ]
+)
+
+
+def test_ws0_dvst_canonicalize_asset_key_and_sample_path_collapse() -> None:
+    assert canonicalize_embedded_asset_key("  \\\\SAMPLES//Wavetables///Saw.wav\t ") == "SAMPLES/Wavetables/Saw.wav"
+    assert canonicalize_embedded_asset_key("///SAMPLES/A.WAV") == "SAMPLES/A.WAV"
+    assert canonicalize_embedded_asset_key("   ///  ") == ""
+    assert normalize_deluge_sample_path(" \\\\SAMPLES//Wavetables///Saw.wav ") == "SAMPLES/Wavetables/Saw.wav"
+    assert normalize_deluge_sample_path("\u00a0SAMPLES/A.wav\u00a0") == "\u00a0SAMPLES/A.wav\u00a0"
+    assert canonicalize_embedded_asset_key("\u00a0SAMPLES/A.wav\u00a0") == "\u00a0SAMPLES/A.wav\u00a0"
+    with pytest.raises(ValueError):
+        canonicalize_embedded_asset_key("SAMPLES/bad\x00.wav")
+    with pytest.raises(ValueError):
+        normalize_deluge_sample_path("SAMPLES/bad\x00.wav")
+
+
+def test_ws0_dvst_v1_passthrough_and_v2_golden_roundtrip() -> None:
+    assert DVST_MAGIC == b"DVST"
+    assert DVST_VERSION == 2
+    assert DVST_HEADER_SIZE == 24
+    assert MAX_EMBEDDED_XML_BYTES == 16 * 1024 * 1024
+    assert MAX_EMBEDDED_ASSETS == 64
+    assert MAX_EMBEDDED_ASSET_BYTES == 32 * 1024 * 1024
+    assert MAX_EMBEDDED_TOTAL_BYTES == 64 * 1024 * 1024
+
+    # v1 passthrough (no assets -> plain UTF-8 XML verbatim)
+    v1_comp = build_deluge_synth_comp_state(_DVST_V2_GOLDEN_XML, ())
+    assert v1_comp == _DVST_V2_GOLDEN_XML.encode("utf-8")
+    assert not v1_comp.startswith(DVST_MAGIC)
+    v1_xml, v1_assets = parse_deluge_synth_comp_state(v1_comp)
+    assert v1_xml == _DVST_V2_GOLDEN_XML
+    assert v1_assets == ()
+
+    # v2 deterministic golden vector (input order deliberately reversed & unnormalized)
+    assets_in = [
+        EmbeddedAudioAsset(
+            key=" \\\\SAMPLES//Wavetables//Saw.wav ",
+            kind=ASSET_KIND_WAVETABLE,
+            data=b"WT\x01\x02",
+        ),
+        EmbeddedAudioAsset(
+            key="/SAMPLES/Piano/C3.aif",
+            kind=ASSET_KIND_SAMPLE,
+            data=b"SMP\x00",
+        ),
+    ]
+    v2_comp = build_deluge_synth_comp_state(_DVST_V2_GOLDEN_XML, assets_in)
+    assert v2_comp == _DVST_V2_GOLDEN_BYTES
+
+    parsed_xml, parsed_assets = parse_deluge_synth_comp_state(v2_comp)
+    assert parsed_xml == _DVST_V2_GOLDEN_XML
+    assert parsed_assets == (
+        EmbeddedAudioAsset(
+            key="SAMPLES/Piano/C3.aif",
+            kind=ASSET_KIND_SAMPLE,
+            data=b"SMP\x00",
+            encoding=ASSET_ENCODING_RAW,
+        ),
+        EmbeddedAudioAsset(
+            key="SAMPLES/Wavetables/Saw.wav",
+            kind=ASSET_KIND_WAVETABLE,
+            data=b"WT\x01\x02",
+            encoding=ASSET_ENCODING_RAW,
+        ),
+    )
+
+    # Also survives wrapping inside a full .vstpreset container
+    preset = build_vstpreset_bytes(DELUGE_SYNTH_COMPONENT_CID, v2_comp)
+    unwrapped = parse_vstpreset_bytes(preset)
+    assert unwrapped.chunks["Comp"] == _DVST_V2_GOLDEN_BYTES
+    assert parse_deluge_synth_comp_state(unwrapped.chunks["Comp"]) == (parsed_xml, parsed_assets)
+
+
+def test_ws0_dvst_negative_validation_cases() -> None:
+    valid = bytearray(_DVST_V2_GOLDEN_BYTES)
+
+    # Bad version
+    bad_ver = bytearray(valid)
+    struct.pack_into("<I", bad_ver, 4, 3)
+    with pytest.raises(ValueError, match="version"):
+        parse_deluge_synth_comp_state(bytes(bad_ver))
+
+    # Nonzero flags
+    bad_flags = bytearray(valid)
+    struct.pack_into("<I", bad_flags, 8, 1)
+    with pytest.raises(ValueError, match="flags"):
+        parse_deluge_synth_comp_state(bytes(bad_flags))
+
+    # Nonzero reserved
+    bad_reserved = bytearray(valid)
+    struct.pack_into("<I", bad_reserved, 20, 7)
+    with pytest.raises(ValueError, match="reserved"):
+        parse_deluge_synth_comp_state(bytes(bad_reserved))
+
+    # Truncated header & truncated payload
+    with pytest.raises(ValueError):
+        parse_deluge_synth_comp_state(bytes(valid[:12]))
+    with pytest.raises(ValueError):
+        parse_deluge_synth_comp_state(bytes(valid[:-1]))
+
+    # Out-of-bounds xml_length (> buffer and > MAX_EMBEDDED_XML_BYTES)
+    bad_xml_oob = bytearray(valid)
+    struct.pack_into("<I", bad_xml_oob, 12, 999999)
+    with pytest.raises(ValueError):
+        parse_deluge_synth_comp_state(bytes(bad_xml_oob))
+
+    bad_xml_cap = bytearray(valid)
+    struct.pack_into("<I", bad_xml_cap, 12, MAX_EMBEDDED_XML_BYTES + 1)
+    with pytest.raises(ValueError):
+        parse_deluge_synth_comp_state(bytes(bad_xml_cap))
+
+    # Exceeding asset_count cap
+    bad_count_cap = bytearray(valid)
+    struct.pack_into("<I", bad_count_cap, 16, MAX_EMBEDDED_ASSETS + 1)
+    with pytest.raises(ValueError):
+        parse_deluge_synth_comp_state(bytes(bad_count_cap))
+
+    # Trailing garbage
+    with pytest.raises(ValueError, match="Trailing"):
+        parse_deluge_synth_comp_state(bytes(valid) + b"\x00")
+
+    # Record-level corruption: NUL in key, invalid kind, invalid encoding, OOB data_length
+    rec0_off = DVST_HEADER_SIZE + len(_DVST_V2_GOLDEN_XML)
+    bad_kind = bytearray(valid)
+    bad_kind[rec0_off + 2] = 3
+    with pytest.raises(ValueError, match="kind"):
+        parse_deluge_synth_comp_state(bytes(bad_kind))
+
+    bad_enc = bytearray(valid)
+    bad_enc[rec0_off + 3] = 1
+    with pytest.raises(ValueError, match="encoding"):
+        parse_deluge_synth_comp_state(bytes(bad_enc))
+
+    bad_data_len = bytearray(valid)
+    struct.pack_into("<I", bad_data_len, rec0_off + 4, 0x7FFFFFFF)
+    with pytest.raises(ValueError):
+        parse_deluge_synth_comp_state(bytes(bad_data_len))
+
+    bad_nul_key = bytearray(valid)
+    bad_nul_key[rec0_off + 8 + 7] = 0
+    with pytest.raises(ValueError, match="NUL"):
+        parse_deluge_synth_comp_state(bytes(bad_nul_key))
+
+    # key_length == 0 and data_length == 0
+    zero_key_len = bytearray(valid)
+    struct.pack_into("<H", zero_key_len, rec0_off, 0)
+    with pytest.raises(ValueError, match="key_length"):
+        parse_deluge_synth_comp_state(bytes(zero_key_len))
+
+    zero_data_len = bytearray(valid)
+    struct.pack_into("<I", zero_data_len, rec0_off + 4, 0)
+    with pytest.raises(ValueError, match="data_length"):
+        parse_deluge_synth_comp_state(bytes(zero_data_len))
+
+    # Multi-record total asset bytes exceeding MAX_EMBEDDED_TOTAL_BYTES (each <= MAX_EMBEDDED_ASSET_BYTES)
+    hdr_total_oob = bytearray(
+        struct.pack("<4sIIIII", DVST_MAGIC, DVST_VERSION, 0, 1, 3, 0) + b"x"
+    )
+    for idx in range(3):
+        key_b = f"SAMPLES/t{idx}.wav".encode("ascii")
+        chunk_sz = MAX_EMBEDDED_ASSET_BYTES if idx < 2 else 1
+        hdr_total_oob.extend(struct.pack("<HBBI", len(key_b), ASSET_KIND_SAMPLE, 0, chunk_sz))
+        hdr_total_oob.extend(key_b)
+        if idx < 2:
+            hdr_total_oob.extend(b"\x00" * chunk_sz)
+    with pytest.raises(ValueError, match="total asset payload"):
+        parse_deluge_synth_comp_state(bytes(hdr_total_oob))
+
+    # Duplicate case-insensitive keys in raw envelope
+    rec1_off = rec0_off + 8 + 20 + 4
+    rec0_key_len = 20
+    rec0_data_len = 4
+    dup_payload = bytearray(valid[:rec1_off])
+    dup_payload.extend(struct.pack("<HBBI", rec0_key_len, ASSET_KIND_SAMPLE, 0, rec0_data_len))
+    dup_payload.extend(b"samples/piano/c3.aif")
+    dup_payload.extend(b"DUP!")
+    with pytest.raises(ValueError, match="Duplicate"):
+        parse_deluge_synth_comp_state(bytes(dup_payload))
+
+    # Builder-side validation
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [
+                EmbeddedAudioAsset(key="SAMPLES/A.wav", data=b"1"),
+                EmbeddedAudioAsset(key="samples/a.wav", data=b"2"),
+            ],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [EmbeddedAudioAsset(key="SAMPLES/bad\x00.wav", data=b"1")],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [EmbeddedAudioAsset(key="", data=b"1")],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [EmbeddedAudioAsset(key="x" * (MAX_EMBEDDED_KEY_BYTES + 1), data=b"1")],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [EmbeddedAudioAsset(key="SAMPLES/empty.wav", data=b"")],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [EmbeddedAudioAsset(key="SAMPLES/k.wav", kind=9, data=b"1")],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [EmbeddedAudioAsset(key="SAMPLES/k.wav", kind=ASSET_KIND_AUTO, encoding=1, data=b"1")],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [EmbeddedAudioAsset(key=f"SAMPLES/f{i}.wav", data=b"1") for i in range(MAX_EMBEDDED_ASSETS + 1)],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            "x" * (MAX_EMBEDDED_XML_BYTES + 1),
+            [EmbeddedAudioAsset(key="SAMPLES/a.wav", data=b"1")],
+        )
+    with pytest.raises(ValueError):
+        build_deluge_synth_comp_state(
+            _DVST_V2_GOLDEN_XML,
+            [
+                EmbeddedAudioAsset(key="SAMPLES/a.wav", data=b"x" * MAX_EMBEDDED_ASSET_BYTES),
+                EmbeddedAudioAsset(key="SAMPLES/b.wav", data=b"x" * MAX_EMBEDDED_ASSET_BYTES),
+                EmbeddedAudioAsset(key="SAMPLES/c.wav", data=b"1"),
+            ],
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -648,7 +936,9 @@ def test_ws7_ws1_deluge_vst_double_fx_avoidance_and_plugin_state() -> None:
     assert ps.archive_path == "plugins/t0_synth.vstpreset"
     assert ps.class_id == DELUGE_SYNTH_COMPONENT_CID
     parsed_preset = parse_vstpreset_bytes(ps.preset_bytes)
-    assert parsed_preset.chunks["Comp"].decode("utf-8") == ps.state_xml
+    comp_xml, comp_assets = parse_deluge_synth_comp_state(parsed_preset.chunks["Comp"])
+    assert comp_xml == ps.state_xml
+    assert comp_assets == ()
 
     codes = {n.code for n in plan.notices}
     assert "SILENT_SYNTH_TRACK" not in codes
@@ -901,7 +1191,8 @@ def test_ws7_ws2_all_synthetic_fixtures_xsd_and_roundtrip(
             assert ps.archive_path in read_proj.archive_entries
             with zipfile.ZipFile(out_zip, "r") as zf:
                 parsed = parse_vstpreset_bytes(zf.read(ps.archive_path))
-                assert parsed.chunks["Comp"].decode("utf-8") == ps.state_xml
+                comp_xml, _ = parse_deluge_synth_comp_state(parsed.chunks["Comp"])
+                assert comp_xml == ps.state_xml
     else:
         assert not any(e.startswith("plugins/") for e in read_proj.archive_entries)
 
@@ -931,7 +1222,8 @@ def test_ws7_ws2_all_real_fixtures_xsd_and_roundtrip(
             assert ps.archive_path in read_proj.archive_entries
             with zipfile.ZipFile(out_zip, "r") as zf:
                 parsed = parse_vstpreset_bytes(zf.read(ps.archive_path))
-                assert parsed.chunks["Comp"].decode("utf-8") == ps.state_xml
+                comp_xml, _ = parse_deluge_synth_comp_state(parsed.chunks["Comp"])
+                assert comp_xml == ps.state_xml
 
 
 def test_ws7_ws2_xsd_negative_vst3_mutations() -> None:
@@ -1203,7 +1495,7 @@ def _resolve_deluge_vst_binaries() -> tuple[Path | None, Path | None, str | None
 
 _SMOKE_HOST_BIN, _DELUGE_SYNTH_VST3, _DELUGE_VST_ENV_ERROR = _resolve_deluge_vst_binaries()
 _PRESET_OK_RE = re.compile(
-    r'^PRESET_OK file="([^"]+)" patchName="([^"]*)" sampleOsc=([01]) rms=([^\s]+) peak=([^\s]+)$'
+    r'^PRESET_OK file="([^"]+)" patchName="([^"]*)" sampleOsc=([01]) rms=([^\s]+) peak=([^\s]+)(?: embeddedAssets=(\d+))?$'
 )
 
 
@@ -1276,7 +1568,7 @@ def test_ws7_ws4_real_deluge_synth_vst3_loads_and_renders_all_presets(tmp_path: 
         m = _PRESET_OK_RE.match(line.strip())
         if m is None:
             continue
-        fname, actual_patch_name, sample_flag, rms_str, peak_str = m.groups()
+        fname, actual_patch_name, sample_flag, rms_str, peak_str, _embedded_cnt = m.groups()
         seen_files.add(fname)
         expected_patch_name, expected_sample_osc = expected_by_filename[fname]
         assert actual_patch_name == expected_patch_name, (
@@ -1291,3 +1583,813 @@ def test_ws7_ws4_real_deluge_synth_vst3_loads_and_renders_all_presets(tmp_path: 
             assert rms_val > 1e-4, f"{fname} ({actual_patch_name}) rendered silent audio rms={rms_val}"
 
     assert seen_files == set(expected_by_filename.keys())
+
+
+# ---------------------------------------------------------------------------
+# WS4: <wavetableRanges> Parsing, Asset Embedding, Notices, Report & Live Interop
+# ---------------------------------------------------------------------------
+
+
+def _make_wav_bytes(
+    frames_mono_or_stereo: list[float] | list[tuple[float, float]],
+    *,
+    sample_rate: int = 44100,
+    channels: int = 1,
+    clm_cycle_size: int | None = None,
+    smpl_loop: tuple[int, int] | None = None,
+) -> bytes:
+    """Build a canonical 16-bit PCM WAV byte buffer with optional Serum `clm ` or `smpl` chunks."""
+    pcm_samples: list[int] = []
+    if channels == 1:
+        for val in frames_mono_or_stereo:
+            s = val[0] if isinstance(val, tuple) else val
+            pcm_samples.append(max(-32768, min(32767, int(round(s * 32767.0)))))
+    else:
+        for frame in frames_mono_or_stereo:
+            left, right = frame if isinstance(frame, tuple) else (frame, frame)
+            pcm_samples.append(max(-32768, min(32767, int(round(left * 32767.0)))))
+            pcm_samples.append(max(-32768, min(32767, int(round(right * 32767.0)))))
+    data_bytes = struct.pack(f"<{len(pcm_samples)}h", *pcm_samples)
+    block_align = channels * 2
+    byte_rate = sample_rate * block_align
+    fmt_chunk = struct.pack(
+        "<4sIHHIIHH",
+        b"fmt ",
+        16,
+        1,
+        channels,
+        sample_rate,
+        byte_rate,
+        block_align,
+        16,
+    )
+    extra_chunks = b""
+    if clm_cycle_size is not None:
+        clm_text = f"<!>{clm_cycle_size:04d} 10000000 wavetable".encode("ascii")
+        clm_pad = b"\x00" if (len(clm_text) & 1) else b""
+        extra_chunks += struct.pack("<4sI", b"clm ", len(clm_text)) + clm_text + clm_pad
+    if smpl_loop is not None:
+        loop_start, loop_end = smpl_loop
+        smpl_body = struct.pack("<9I", 0, 0, 0, 60, 0, 0, 0, 1, 0)
+        smpl_body += struct.pack("<6I", 0, 0, loop_start, loop_end, 0, 0)
+        extra_chunks += struct.pack("<4sI", b"smpl", len(smpl_body)) + smpl_body
+
+    data_pad = b"\x00" if (len(data_bytes) & 1) else b""
+    data_chunk = struct.pack("<4sI", b"data", len(data_bytes)) + data_bytes + data_pad
+    riff_body = b"WAVE" + fmt_chunk + extra_chunks + data_chunk
+    return struct.pack("<4sI", b"RIFF", len(riff_body)) + riff_body
+
+
+def _make_aiff_24_stereo_bytes(
+    frames: list[tuple[float, float]],
+    *,
+    sample_rate: int = 44100,
+) -> bytes:
+    """Build a canonical 24-bit stereo big-endian AIFF byte buffer."""
+    channels = 2
+    pcm_bytes = bytearray()
+    for left, right in frames:
+        for val in (left, right):
+            iv = max(-8388608, min(8388607, int(round(val * 8388607.0))))
+            if iv < 0:
+                iv += 1 << 24
+            pcm_bytes.extend(((iv >> 16) & 0xFF, (iv >> 8) & 0xFF, iv & 0xFF))
+
+    # 80-bit IEEE extended float for 44100 Hz (0x400E 0xAC440000 0x00000000) or general rate
+    import math
+
+    mant, exp = math.frexp(float(sample_rate))
+    exp_80 = exp + 16382
+    hi_mant = int(round(mant * (1 << 32))) & 0xFFFFFFFF
+    comm_body = struct.pack(">hIhHI", channels, len(frames), 24, exp_80, hi_mant) + struct.pack(">I", 0)
+    comm_chunk = struct.pack(">4sI", b"COMM", len(comm_body)) + comm_body
+
+    ssnd_body = struct.pack(">II", 0, 0) + bytes(pcm_bytes)
+    ssnd_pad = b"\x00" if (len(ssnd_body) & 1) else b""
+    ssnd_chunk = struct.pack(">4sI", b"SSND", len(ssnd_body)) + ssnd_body + ssnd_pad
+
+    form_body = b"AIFF" + comm_chunk + ssnd_chunk
+    return struct.pack(">4sI", b"FORM", len(form_body)) + form_body
+
+
+def _make_sine_cycle(n_samples: int, harmonic: int = 1) -> list[float]:
+    import math
+
+    return [math.sin(2.0 * math.pi * harmonic * i / n_samples) * 0.8 for i in range(n_samples)]
+
+
+def test_ws4_parse_wavetable_ranges_and_synthesize_sound_element() -> None:
+    """Step 12: parse <wavetableRanges>/<wavetableRange> and synthesize numeric loopMode & non-colliding ranges."""
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="WT_SPLIT" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" loopMode="2" reversed="1" timeStretchEnable="1" timeStretchAmount="-3" linearInterpolation="1">
+                <sampleRanges>
+                    <sampleRange rangeTopNote="60" fileName="SAMPLES/low.wav" transpose="-12" cents="5">
+                        <zone startSamplePos="10" endSamplePos="2000" startLoopPos="100" endLoopPos="1900" />
+                    </sampleRange>
+                    <sampleRange fileName="SAMPLES/high.wav" />
+                </sampleRanges>
+            </osc1>
+            <osc2 type="wavetable">
+                <wavetableRanges>
+                    <wavetableRange rangeTopNote="60" fileName="SAMPLES/WT/low.wav" />
+                    <wavetableRange fileName="SAMPLES/WT/high.wav" />
+                </wavetableRanges>
+            </osc2>
+        </sound>
+    </instruments>
+</song>"""
+    song = parse_song_xml(xml)
+    out = song.outputs[0]
+    assert isinstance(out, SoundOutput)
+
+    assert len(out.osc1.sample_ranges) == 2
+    assert out.osc1.loop_mode == "loop"
+    assert out.osc1.reversed is True
+    assert out.osc1.time_stretch_enable is True
+    assert out.osc1.time_stretch_amount == -3
+    assert out.osc1.linear_interpolation is True
+
+    assert len(out.osc2.sample_ranges) == 2
+    assert out.osc2.sample_ranges[0].range_top_note == 60
+    assert out.osc2.sample_ranges[0].file_name == "SAMPLES/WT/low.wav"
+    assert out.osc2.sample_ranges[1].range_top_note is None
+    assert out.osc2.sample_ranges[1].file_name == "SAMPLES/WT/high.wav"
+
+    # Synthesize from scratch (raw_sound_xml="") and ensure Deluge-compatible attributes & non-colliding ranges
+    synth_out = SoundOutput(
+        output_index=0,
+        name="SynthWT",
+        mode="subtractive",
+        osc1=OscSpec(
+            index=1,
+            osc_type="sample",
+            loop_mode="loop",
+            reversed=True,
+            time_stretch_enable=True,
+            time_stretch_amount=-3,
+            linear_interpolation=True,
+            file_name="SAMPLES/low.wav",
+            sample_ranges=(
+                SampleRange(
+                    range_top_note=60,
+                    file_name="SAMPLES/low.wav",
+                    transpose=-12,
+                    cents=5,
+                    zone=SampleZone(10, 2000, 100, 1900),
+                ),
+                SampleRange(
+                    range_top_note=None,
+                    file_name="SAMPLES/high.wav",
+                ),
+            ),
+        ),
+        osc2=OscSpec(
+            index=2,
+            osc_type="wavetable",
+            file_name="SAMPLES/WT/low.wav",
+            sample_ranges=(
+                SampleRange(range_top_note=60, file_name="SAMPLES/WT/low.wav"),
+                SampleRange(range_top_note=None, file_name="SAMPLES/WT/high.wav"),
+            ),
+        ),
+    )
+    sound_el = normalize_sound_xml_for_vst(synth_out)
+    osc1_el = sound_el.find("osc1")
+    osc2_el = sound_el.find("osc2")
+    assert osc1_el is not None and osc2_el is not None
+    assert osc1_el.attrib["loopMode"] == "2"
+    assert osc1_el.attrib["reversed"] == "1"
+    assert osc1_el.attrib["timeStretchEnable"] == "1"
+    assert osc1_el.attrib["timeStretchAmount"] == "-3"
+    assert osc1_el.attrib["linearInterpolation"] == "1"
+    assert "fileName" not in osc1_el.attrib
+    sr_els = osc1_el.findall("sampleRanges/sampleRange")
+    assert len(sr_els) == 2
+    assert sr_els[0].attrib["rangeTopNote"] == "60"
+    assert "rangeTopNote" not in sr_els[1].attrib
+    z_el = sr_els[0].find("zone")
+    assert z_el is not None and z_el.attrib["startLoopPos"] == "100"
+
+    assert "fileName" not in osc2_el.attrib
+    wt_els = osc2_el.findall("wavetableRanges/wavetableRange")
+    assert len(wt_els) == 2
+    assert wt_els[0].attrib["rangeTopNote"] == "60"
+    assert wt_els[0].attrib["fileName"] == "SAMPLES/WT/low.wav"
+    assert "rangeTopNote" not in wt_els[1].attrib
+    assert wt_els[1].attrib["fileName"] == "SAMPLES/WT/high.wav"
+
+    # Single-file sample osc (no sample_ranges) emits top-level fileName + <zone>
+    # and preserves non-zero transpose/cents
+    single_out = SoundOutput(
+        output_index=0,
+        name="SingleSmp",
+        osc1=OscSpec(
+            index=1,
+            osc_type="sample",
+            transpose=-7,
+            cents=15,
+            loop_mode="once",
+            file_name="SAMPLES/one.wav",
+            zone=SampleZone(0, 1024, 0, 0),
+        ),
+        osc2=OscSpec(
+            index=2,
+            osc_type="sample",
+            transpose=0,
+            cents=0,
+            loop_mode="cut",
+            file_name="SAMPLES/two.wav",
+        ),
+    )
+    single_el = normalize_sound_xml_for_vst(single_out)
+    s_osc1 = single_el.find("osc1")
+    s_osc2 = single_el.find("osc2")
+    assert s_osc1 is not None and s_osc2 is not None
+    assert s_osc1.attrib["loopMode"] == "1"
+    assert s_osc1.attrib["fileName"] == "SAMPLES/one.wav"
+    assert s_osc1.attrib["transpose"] == "-7"
+    assert s_osc1.attrib["cents"] == "15"
+    assert s_osc1.find("zone") is not None
+    assert "transpose" not in s_osc2.attrib
+    assert "cents" not in s_osc2.attrib
+
+
+def test_ws4_embed_wavetable_and_ranges_no_audio_duplication_and_determinism(tmp_path: Path) -> None:
+    """Step 13: resolved wavetable + <wavetableRanges> embeds into DVST v2, avoids audio/ dup, XSD-valid & deterministic."""
+    sd_root = tmp_path / "sd"
+    wt_dir = sd_root / "SAMPLES" / "Wavetables"
+    wt_dir.mkdir(parents=True)
+    wt1_bytes = _make_wav_bytes(_make_sine_cycle(2048, 1) * 2, clm_cycle_size=2048)
+    wt2_bytes = _make_wav_bytes(_make_sine_cycle(2048, 2), clm_cycle_size=2048)
+    (wt_dir / "Low.wav").write_bytes(wt1_bytes)
+    (wt_dir / "High.wav").write_bytes(wt2_bytes)
+
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="WT_EMBED" mode="subtractive" polyphonic="poly">
+            <osc1 type="wavetable" fileName="SAMPLES//Wavetables/Low.wav" />
+            <osc2 type="wavetable">
+                <wavetableRanges>
+                    <wavetableRange rangeTopNote="60" fileName="SAMPLES/Wavetables/Low.wav" />
+                    <wavetableRange fileName="SAMPLES/Wavetables/High.wav" />
+                </wavetableRanges>
+            </osc2>
+        </sound>
+    </instruments>
+    <sections><section id="0" numRepeats="1" /></sections>
+    <sessionClips>
+        <instrumentClip instrumentPresetName="WT_EMBED" isPlaying="1" length="384" section="0">
+            <noteRows><noteRow y="60" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000" /></noteRows>
+        </instrumentClip>
+    </sessionClips>
+</song>"""
+    song = parse_song_xml(xml)
+    plan1 = build_song_plan(song, sd_root=sd_root, title="WT_Test")
+    plan2 = build_song_plan(song, sd_root=sd_root, title="WT_Test")
+
+    codes = {n.code for n in plan1.notices}
+    assert "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED" not in codes
+    assert "DELUGE_VST_EMBEDDED_AUDIO" in codes
+
+    assert len(plan1.plugin_states) == 1
+    ps = plan1.plugin_states[0]
+    assert ps.embedded_assets == (
+        "SAMPLES/Wavetables/Low.wav",
+        "SAMPLES/Wavetables/High.wav",
+    )
+    assert all(not s.bundle_in_audio_dir for s in plan1.samples)
+
+    parsed_preset = parse_vstpreset_bytes(ps.preset_bytes)
+    comp_xml, comp_assets = parse_deluge_synth_comp_state(parsed_preset.chunks["Comp"])
+    assert comp_xml == ps.state_xml
+    assert len(comp_assets) == 2
+    by_key = {a.key: a for a in comp_assets}
+    assert by_key["SAMPLES/Wavetables/Low.wav"].kind == ASSET_KIND_WAVETABLE
+    assert by_key["SAMPLES/Wavetables/Low.wav"].data == wt1_bytes
+    assert by_key["SAMPLES/Wavetables/High.wav"].kind == ASSET_KIND_WAVETABLE
+    assert by_key["SAMPLES/Wavetables/High.wav"].data == wt2_bytes
+
+    out1 = tmp_path / "wt1.dawproject"
+    out2 = tmp_path / "wt2.dawproject"
+    write_dawproject(plan1, out1)
+    write_dawproject(plan2, out2)
+    validate_dawproject_zip(out1)
+    assert out1.read_bytes() == out2.read_bytes()
+
+    with zipfile.ZipFile(out1, "r") as zf:
+        assert not any(name.startswith("audio/") for name in zf.namelist())
+        assert "plugins/t0_synth.vstpreset" in zf.namelist()
+
+    # Also remains embedded inside .vstpreset when bundle_audio=False
+    no_audio_bytes = build_dawproject_bytes(
+        build_song_plan(song, sd_root=sd_root, bundle_audio=False),
+        bundle_audio=False,
+    )
+    no_audio_zip = tmp_path / "wt_no_audio.dawproject"
+    no_audio_zip.write_bytes(no_audio_bytes)
+    with zipfile.ZipFile(no_audio_zip, "r") as zf:
+        parsed_na = parse_vstpreset_bytes(zf.read("plugins/t0_synth.vstpreset"))
+        _, na_assets = parse_deluge_synth_comp_state(parsed_na.chunks["Comp"])
+        assert len(na_assets) == 2
+
+
+def test_ws4_embed_wav_aiff_multisample_partial_missing_fm_guard_and_stretch(tmp_path: Path) -> None:
+    """Step 13: WAV+AIFF multisample embedding, partial missing, stretch approx, shared Kit+Sound, and FM guard."""
+    sd_root = tmp_path / "sd"
+    smp_dir = sd_root / "SAMPLES" / "Smp"
+    smp_dir.mkdir(parents=True)
+    wav_bytes = _make_wav_bytes(_make_sine_cycle(1024), smpl_loop=(64, 512))
+    aiff_bytes = _make_aiff_24_stereo_bytes([(0.2, -0.2)] * 512)
+    kit_shared_bytes = _make_wav_bytes(_make_sine_cycle(512))
+    (smp_dir / "c3.wav").write_bytes(wav_bytes)
+    (smp_dir / "c4.aif").write_bytes(aiff_bytes)
+    (smp_dir / "shared.wav").write_bytes(kit_shared_bytes)
+
+    # 1. Resolved multisample + stretch notice + shared sample also used by Kit
+    xml_ok = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="MSMP" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" loopMode="3" timeStretchEnable="1" timeStretchAmount="0">
+                <sampleRanges>
+                    <sampleRange rangeTopNote="60" fileName="SAMPLES/Smp/c3.wav" />
+                    <sampleRange fileName="SAMPLES/Smp/c4.aif" />
+                </sampleRanges>
+            </osc1>
+            <osc2 type="sample" loopMode="0" fileName="SAMPLES/Smp/shared.wav" />
+        </sound>
+        <kit>
+            <soundSources>
+                <sound name="SharedHit">
+                    <osc1 type="sample" loopMode="1" fileName="SAMPLES/Smp/shared.wav" />
+                </sound>
+            </soundSources>
+        </kit>
+    </instruments>
+    <sections><section id="0" numRepeats="1" /></sections>
+    <sessionClips>
+        <instrumentClip instrumentPresetName="MSMP" isPlaying="1" length="384" section="0">
+            <noteRows><noteRow y="60" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000" /></noteRows>
+        </instrumentClip>
+    </sessionClips>
+</song>"""
+    plan_ok = build_song_plan(parse_song_xml(xml_ok), sd_root=sd_root)
+    codes_ok = {n.code for n in plan_ok.notices}
+    assert "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED" not in codes_ok
+    assert "DELUGE_VST_EMBEDDED_AUDIO" in codes_ok
+    assert "DELUGE_VST_SAMPLE_STRETCH_APPROX" in codes_ok
+
+    ps_ok = plan_ok.plugin_states[0]
+    parsed_ok = parse_vstpreset_bytes(ps_ok.preset_bytes)
+    _, assets_ok = parse_deluge_synth_comp_state(parsed_ok.chunks["Comp"])
+    assert {a.key for a in assets_ok} == {
+        "SAMPLES/Smp/c3.wav",
+        "SAMPLES/Smp/c4.aif",
+        "SAMPLES/Smp/shared.wav",
+    }
+    assert all(a.kind == ASSET_KIND_SAMPLE for a in assets_ok)
+
+    # shared.wav IS used by Kit (even with differing casing) so it stays in audio/,
+    # whereas c3.wav & c4.aif are sound-only
+    samples_by_key = {s.deluge_path: s for s in plan_ok.samples}
+    assert samples_by_key["SAMPLES/Smp/shared.wav"].bundle_in_audio_dir is True
+    assert samples_by_key["SAMPLES/Smp/c3.wav"].bundle_in_audio_dir is False
+    assert samples_by_key["SAMPLES/Smp/c4.aif"].bundle_in_audio_dir is False
+
+    # Case-variant sharing between SoundOutput and KitOutput merges into one registry entry with bundle_in_audio_dir=True
+    xml_case_shared = xml_ok.replace(
+        '<osc1 type="sample" loopMode="1" fileName="SAMPLES/Smp/shared.wav" />',
+        '<osc1 type="sample" loopMode="1" fileName="samples/smp/shared.wav" />',
+    )
+    plan_case_shared = build_song_plan(parse_song_xml(xml_case_shared), sd_root=sd_root)
+    shared_entries = [s for s in plan_case_shared.samples if s.deluge_path.lower() == "samples/smp/shared.wav"]
+    assert len(shared_entries) == 1
+    assert shared_entries[0].bundle_in_audio_dir is True
+
+    daw_ok = tmp_path / "msmp.dawproject"
+    write_dawproject(plan_ok, daw_ok)
+    with zipfile.ZipFile(daw_ok, "r") as zf:
+        audio_entries = [n for n in zf.namelist() if n.startswith("audio/")]
+        assert len(audio_entries) == 1 and "shared" in audio_entries[0]
+
+    # 2. Partial missing: osc1 resolved, osc2 missing
+    xml_partial = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="PARTIAL" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" fileName="SAMPLES/Smp/c3.wav" />
+            <osc2 type="wavetable" fileName="SAMPLES/Smp/does_not_exist.wav" />
+        </sound>
+    </instruments>
+</song>"""
+    plan_partial = build_song_plan(parse_song_xml(xml_partial), sd_root=sd_root)
+    assert plan_partial.plugin_states[0].embedded_assets == ("SAMPLES/Smp/c3.wav",)
+    unsup = [n for n in plan_partial.notices if n.code == "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED"]
+    assert len(unsup) == 1 and "does_not_exist.wav" in unsup[0].message
+    assert any(n.code == "DELUGE_VST_EMBEDDED_AUDIO" for n in plan_partial.notices)
+
+    # 3. FM mode guard: leftover osc1 type="wavetable" in mode="fm" must NOT embed or emit notice
+    xml_fm = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="FM_LEFTOVER" mode="fm" polyphonic="poly">
+            <osc1 type="wavetable" fileName="SAMPLES/Smp/c3.wav" />
+            <osc2 type="sine" />
+        </sound>
+    </instruments>
+</song>"""
+    plan_fm = build_song_plan(parse_song_xml(xml_fm), sd_root=sd_root)
+    fm_codes = {n.code for n in plan_fm.notices}
+    assert "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED" not in fm_codes
+    assert "DELUGE_VST_EMBEDDED_AUDIO" not in fm_codes
+    assert plan_fm.plugin_states[0].embedded_assets == ()
+    parsed_fm = parse_vstpreset_bytes(plan_fm.plugin_states[0].preset_bytes)
+    assert not parsed_fm.chunks["Comp"].startswith(DVST_MAGIC)
+
+    # Report categorizes all new notices cleanly
+    assert (
+        categorize_notice(ConversionNotice(code="DELUGE_VST_EMBEDDED_AUDIO", message="emb"))
+        == "Approximations & Instrument Mapping"
+    )
+    assert (
+        categorize_notice(ConversionNotice(code="DELUGE_VST_SAMPLE_STRETCH_APPROX", message="stretch"))
+        == "Approximations & Instrument Mapping"
+    )
+    assert (
+        categorize_notice(ConversionNotice(code="DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE", message="big"))
+        == "Missing Samples & Audio"
+    )
+    rep_md = render_conversion_report(plan_ok)
+    assert "embedding resolved wavetables and samples directly inside" in rep_md
+
+
+def test_ws4_over_budget_embedded_asset_emits_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Step 13: asset exceeding MAX_EMBEDDED_ASSET_BYTES emits DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE + unsupported."""
+    import deluge2daw.semantics.transform as transform_mod
+
+    sd_root = tmp_path / "sd"
+    smp_dir = sd_root / "SAMPLES"
+    smp_dir.mkdir(parents=True)
+    wav_bytes = _make_wav_bytes(_make_sine_cycle(1024))
+    (smp_dir / "big.wav").write_bytes(wav_bytes)
+
+    monkeypatch.setattr(transform_mod, "MAX_EMBEDDED_ASSET_BYTES", len(wav_bytes) - 1)
+
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="TOO_BIG" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" fileName="SAMPLES/big.wav" />
+        </sound>
+    </instruments>
+</song>"""
+    plan = build_song_plan(parse_song_xml(xml), sd_root=sd_root)
+    too_large = [n for n in plan.notices if n.code == "DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE"]
+    unsup = [n for n in plan.notices if n.code == "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED"]
+    assert len(too_large) == 1 and too_large[0].level == "warning"
+    assert "big.wav" in too_large[0].message
+    assert len(unsup) == 1
+    assert plan.plugin_states[0].embedded_assets == ()
+    parsed = parse_vstpreset_bytes(plan.plugin_states[0].preset_bytes)
+    assert not parsed.chunks["Comp"].startswith(DVST_MAGIC)
+
+    # Oversized key (> MAX_EMBEDDED_KEY_BYTES) with an existing file degrades gracefully to unresolved notice
+    nested_dir = sd_root / "SAMPLES"
+    for _ in range(12):
+        nested_dir = nested_dir / ("d" * 100)
+    nested_dir.mkdir(parents=True)
+    (nested_dir / "s.wav").write_bytes(wav_bytes)
+    long_key = "SAMPLES/" + "/".join(["d" * 100] * 12) + "/s.wav"
+    xml_long_key = f"""<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="LONG_KEY" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" fileName="{long_key}" />
+        </sound>
+    </instruments>
+</song>"""
+    plan_long_key = build_song_plan(parse_song_xml(xml_long_key), sd_root=sd_root)
+    assert plan_long_key.plugin_states[0].embedded_assets == ()
+    assert any(n.code == "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED" for n in plan_long_key.notices)
+
+
+def test_ws4_pre_stat_skips_read_bytes_for_oversized_asset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pre-stat check rejects zero-byte and oversized files before read_bytes() is invoked."""
+    import deluge2daw.semantics.transform as transform_mod
+    from deluge2daw.semantics.ir_plan import SampleAssetPlan
+
+    sd_root = tmp_path / "sd"
+    smp_dir = sd_root / "SAMPLES"
+    smp_dir.mkdir(parents=True)
+    wav_bytes = _make_wav_bytes(_make_sine_cycle(1024))
+    small_file = smp_dir / "small.wav"
+    small_file.write_bytes(wav_bytes[:64])
+    big_file = smp_dir / "oversize.wav"
+    big_file.write_bytes(wav_bytes)
+    empty_file = smp_dir / "empty.wav"
+    empty_file.write_bytes(b"")
+
+    monkeypatch.setattr(transform_mod, "MAX_EMBEDDED_ASSET_BYTES", len(wav_bytes) - 1)
+
+    orig_read_bytes = Path.read_bytes
+
+    def _forbid_blocked_read(self: Path) -> bytes:
+        if self in (big_file, empty_file):
+            raise AssertionError(
+                f"read_bytes() should not be called when stat().st_size rejects {self.name}"
+            )
+        return orig_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", _forbid_blocked_read)
+
+    sample_registry = {
+        "SAMPLES/small.wav": SampleAssetPlan(
+            deluge_path="SAMPLES/small.wav",
+            resolved_path=str(small_file),
+            archive_path="audio/small.wav",
+            reversed_archive_path="audio/small_rev.wav",
+            exists=True,
+        ),
+        "SAMPLES/oversize.wav": SampleAssetPlan(
+            deluge_path="SAMPLES/oversize.wav",
+            resolved_path=str(big_file),
+            archive_path="audio/oversize.wav",
+            reversed_archive_path="audio/oversize_rev.wav",
+            exists=True,
+        ),
+        "SAMPLES/empty.wav": SampleAssetPlan(
+            deluge_path="SAMPLES/empty.wav",
+            resolved_path=str(empty_file),
+            archive_path="audio/empty.wav",
+            reversed_archive_path="audio/empty_rev.wav",
+            exists=True,
+        ),
+    }
+
+    # 1. Single oversized file + zero-byte file both rejected at stat() gate
+    notices: list[ConversionNotice] = []
+    out_single = SoundOutput(
+        output_index=0,
+        name="PRE_STAT",
+        osc1=OscSpec(index=1, osc_type="sample", file_name="SAMPLES/oversize.wav"),
+        osc2=OscSpec(index=2, osc_type="sample", file_name="SAMPLES/empty.wav"),
+    )
+    embedded, unresolved, has_osc = transform_mod._collect_deluge_synth_embedded_assets(
+        out_single,
+        track_id="t0",
+        sample_registry=sample_registry,
+        notices=notices,
+    )
+    assert has_osc is True
+    assert embedded == ()
+    assert set(unresolved) == {"SAMPLES/oversize.wav", "SAMPLES/empty.wav"}
+    assert any(n.code == "DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE" for n in notices)
+
+    # 2. Total budget overflow rejected at stat() gate before read_bytes()
+    monkeypatch.setattr(transform_mod, "MAX_EMBEDDED_ASSET_BYTES", len(wav_bytes) * 2)
+    monkeypatch.setattr(transform_mod, "MAX_EMBEDDED_TOTAL_BYTES", len(wav_bytes))
+    notices_tot: list[ConversionNotice] = []
+    out_total = SoundOutput(
+        output_index=0,
+        name="PRE_STAT_TOTAL",
+        osc1=OscSpec(index=1, osc_type="sample", file_name="SAMPLES/small.wav"),
+        osc2=OscSpec(index=2, osc_type="sample", file_name="SAMPLES/oversize.wav"),
+    )
+    embedded_tot, unresolved_tot, _ = transform_mod._collect_deluge_synth_embedded_assets(
+        out_total,
+        track_id="t0",
+        sample_registry=sample_registry,
+        notices=notices_tot,
+    )
+    assert [a.key for a in embedded_tot] == ["SAMPLES/small.wav"]
+    assert unresolved_tot == ("SAMPLES/oversize.wav",)
+    assert any(n.code == "DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE" for n in notices_tot)
+
+
+def test_ws4_non_ascii_ascii_lowercase_parity_and_shared_sample_wavetable_kind(
+    tmp_path: Path,
+) -> None:
+    """ASCII-only case-folding avoids Unicode .lower() mismatches/collisions and shared sample+wavetable uses AUTO."""
+    sd_root = tmp_path / "sd"
+    smp_dir = sd_root / "SAMPLES"
+    smp_dir.mkdir(parents=True)
+    # Turkish capital 'İ' (\u0130) becomes 'i\u0307' (2 chars) under Python .lower() vs unchanged under ASCII lower;
+    # sharp-S 'ß' vs 'SS' or 'İ' vs 'I\u0307' collide under Unicode casefold/lower if mixed.
+    # Here: two distinct files 'İ.wav' (U+0130) and 'i\u0307.wav' (combining dot) would collide under Python .lower()
+    # and raise duplicate-key ValueError in build_deluge_synth_comp_state unless ASCII-only lowercasing is used.
+    wav_a = _make_wav_bytes(_make_sine_cycle(1024, 1))
+    wav_b = _make_wav_bytes(_make_sine_cycle(1024, 2))
+    (smp_dir / "\u0130.wav").write_bytes(wav_a)
+    (smp_dir / "i\u0307.wav").write_bytes(wav_b)
+    shared_bytes = _make_wav_bytes(_make_sine_cycle(2048, 1), clm_cycle_size=2048)
+    (smp_dir / "Shared.wav").write_bytes(shared_bytes)
+
+    # 1. Non-ASCII paths that collide under Unicode .lower() stay distinct with ASCII-only lowercasing
+    xml_non_ascii = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="NON_ASCII" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" fileName="SAMPLES/\u0130.wav" />
+            <osc2 type="sample" fileName="SAMPLES/i\u0307.wav" />
+        </sound>
+    </instruments>
+</song>"""
+    plan_non_ascii = build_song_plan(parse_song_xml(xml_non_ascii), sd_root=sd_root)
+    assert len(plan_non_ascii.samples) == 2
+    assert len(plan_non_ascii.plugin_states[0].embedded_assets) == 2
+    parsed_na = parse_vstpreset_bytes(plan_non_ascii.plugin_states[0].preset_bytes)
+    _, assets_na = parse_deluge_synth_comp_state(parsed_na.chunks["Comp"])
+    assert {a.key for a in assets_na} == {"SAMPLES/\u0130.wav", "SAMPLES/i\u0307.wav"}
+
+    # 2. Same file referenced by both sample osc1 and wavetable osc2 gets ASSET_KIND_AUTO
+    xml_shared_kind = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="SHARED_AUTO" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" fileName="SAMPLES/Shared.wav" />
+            <osc2 type="wavetable" fileName="samples/shared.wav" />
+        </sound>
+    </instruments>
+</song>"""
+    plan_shared = build_song_plan(parse_song_xml(xml_shared_kind), sd_root=sd_root)
+    parsed_shared = parse_vstpreset_bytes(plan_shared.plugin_states[0].preset_bytes)
+    _, assets_shared = parse_deluge_synth_comp_state(parsed_shared.chunks["Comp"])
+    assert len(assets_shared) == 1
+    assert assets_shared[0].key == "SAMPLES/Shared.wav"
+    assert assets_shared[0].kind == ASSET_KIND_AUTO
+
+    # 3. NUL-containing sample/clip/drum paths degrade gracefully without crashing build_song_plan()
+    from deluge2daw.dawproject import ascii_lower_key as reexported_ascii_lower_key
+    from deluge2daw.deluge import AudioClip, AudioOutput, KitOutput, SampleDrum
+
+    assert reexported_ascii_lower_key("SAMPLES/Ä.wav") == "samples/Ä.wav"
+    nul_song = DelugeSong(
+        outputs=(
+            SoundOutput(
+                output_index=0,
+                name="NulSnd",
+                osc1=OscSpec(index=1, osc_type="sample", file_name="SAMPLES/bad\x00.wav"),
+            ),
+            KitOutput(
+                output_index=1,
+                name="NulKit",
+                drums=(SampleDrum(drum_index=0, name="K", file_name="SAMPLES/kit\x00.wav"),),
+            ),
+            AudioOutput(output_index=2, name="NulAud"),
+        ),
+        session_clips=(
+            AudioClip(
+                clip_index=0,
+                name="NulClip",
+                track_name="NulAud",
+                output_index=2,
+                file_path="SAMPLES/clip\x00.wav",
+            ),
+        ),
+    )
+    nul_plan = build_song_plan(nul_song, sd_root=sd_root)
+    assert nul_plan.samples == ()
+    assert any(n.code == "DELUGE_VST_SAMPLE_OSC_UNSUPPORTED" for n in nul_plan.notices)
+
+
+@pytest.mark.skipif(
+    _DELUGE_VST_ENV_ERROR is None and (_SMOKE_HOST_BIN is None or _DELUGE_SYNTH_VST3 is None),
+    reason="DelugeSynth.vst3 or deluge_vst3_smoke_host binary not built",
+)
+def test_ws7_ws4_live_vst3_embedded_wavetable_and_sample_interop(tmp_path: Path) -> None:
+    """Step 14: End-to-end live DelugeSynth.vst3 verification for embedded wavetables, samples, and missing fallback."""
+    if _DELUGE_VST_ENV_ERROR is not None:
+        pytest.fail(_DELUGE_VST_ENV_ERROR)
+    assert _SMOKE_HOST_BIN is not None and _DELUGE_SYNTH_VST3 is not None
+
+    sd_root = tmp_path / "sd_root"
+    wt_dir = sd_root / "SAMPLES" / "WT"
+    smp_dir = sd_root / "SAMPLES" / "Smp"
+    wt_dir.mkdir(parents=True)
+    smp_dir.mkdir(parents=True)
+
+    # Multi-cycle Serum clm wavetable (4 cycles x 2048: sine -> triangle -> square -> saw)
+    wt_cycles: list[float] = []
+    wt_cycles.extend(_make_sine_cycle(2048, 1))
+    wt_cycles.extend(
+        [1.0 - 4.0 * abs(round(i / 2048.0 - 0.25) - (i / 2048.0 - 0.25)) for i in range(2048)]
+    )
+    wt_cycles.extend([0.7 if i < 1024 else -0.7 for i in range(2048)])
+    wt_cycles.extend([0.7 * (2.0 * (i / 2048.0) - 1.0) for i in range(2048)])
+    (wt_dir / "Morph4.wav").write_bytes(_make_wav_bytes(wt_cycles, clm_cycle_size=2048))
+    (wt_dir / "Upper.wav").write_bytes(_make_wav_bytes(_make_sine_cycle(2048, 3), clm_cycle_size=2048))
+
+    # Mono 16-bit WAV sample with smpl loop + Stereo 24-bit AIFF + multisample pair
+    (smp_dir / "mono_smpl.wav").write_bytes(
+        _make_wav_bytes(_make_sine_cycle(2048) * 4, smpl_loop=(0, 2047))
+    )
+    (smp_dir / "stereo_24.aif").write_bytes(
+        _make_aiff_24_stereo_bytes([(v, -v) for v in _make_sine_cycle(2048) * 4])
+    )
+    (smp_dir / "ms_low.wav").write_bytes(_make_wav_bytes(_make_sine_cycle(2048) * 4))
+    (smp_dir / "ms_high.wav").write_bytes(_make_wav_bytes(_make_sine_cycle(2048, 2) * 4))
+
+    song_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<song firmwareVersion="c1.3.0" timePerTimerTick="229" timerTickFraction="-1342177280" inputTickMagnitude="2">
+    <instruments>
+        <sound presetName="WT_Split" mode="subtractive" polyphonic="poly">
+            <osc1 type="wavetable">
+                <wavetableRanges>
+                    <wavetableRange rangeTopNote="65" fileName="SAMPLES/WT/Morph4.wav" />
+                    <wavetableRange fileName="SAMPLES/WT/Upper.wav" />
+                </wavetableRanges>
+            </osc1>
+            <osc2 type="none" />
+            <defaultParams oscAVolume="0x7FFFFFFF" lpfFrequency="0x7FFFFFFF" volume="0x4CCCCCA8" />
+        </sound>
+        <sound presetName="SMP_Mono_Loop" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" loopMode="2" fileName="SAMPLES/Smp/mono_smpl.wav" />
+            <osc2 type="none" />
+            <defaultParams oscAVolume="0x7FFFFFFF" lpfFrequency="0x7FFFFFFF" volume="0x4CCCCCA8" />
+        </sound>
+        <sound presetName="SMP_Multisample_AIFF" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" loopMode="2">
+                <sampleRanges>
+                    <sampleRange rangeTopNote="64" fileName="SAMPLES/Smp/ms_low.wav" />
+                    <sampleRange fileName="SAMPLES/Smp/stereo_24.aif" />
+                </sampleRanges>
+            </osc1>
+            <osc2 type="sample" loopMode="2" fileName="SAMPLES/Smp/ms_high.wav" />
+            <defaultParams oscAVolume="0x7FFFFFFF" oscBVolume="0x40000000" lpfFrequency="0x7FFFFFFF" volume="0x4CCCCCA8" />
+        </sound>
+        <sound presetName="SMP_Missing_Fallback" mode="subtractive" polyphonic="poly">
+            <osc1 type="sample" loopMode="1" fileName="SAMPLES/Smp/nonexistent.wav" />
+            <osc2 type="sample" loopMode="1" fileName="SAMPLES/Smp/nonexistent2.wav" />
+            <defaultParams oscAVolume="0x7FFFFFFF" oscBVolume="0x80000000" lpfFrequency="0x7FFFFFFF" volume="0x4CCCCCA8" />
+        </sound>
+    </instruments>
+    <sections><section id="0" numRepeats="1" /></sections>
+    <sessionClips>
+        <instrumentClip instrumentPresetName="WT_Split" isPlaying="1" length="384" section="0">
+            <noteRows><noteRow y="60" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000" /></noteRows>
+        </instrumentClip>
+        <instrumentClip instrumentPresetName="SMP_Mono_Loop" isPlaying="1" length="384" section="0">
+            <noteRows><noteRow y="60" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000" /></noteRows>
+        </instrumentClip>
+        <instrumentClip instrumentPresetName="SMP_Multisample_AIFF" isPlaying="1" length="384" section="0">
+            <noteRows><noteRow y="60" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000" /></noteRows>
+        </instrumentClip>
+        <instrumentClip instrumentPresetName="SMP_Missing_Fallback" isPlaying="1" length="384" section="0">
+            <noteRows><noteRow y="60" muted="0" noteDataWithSplitProb="0x0000000000000060644014000000" /></noteRows>
+        </instrumentClip>
+    </sessionClips>
+</song>"""
+    plan = build_song_plan(parse_song_xml(song_xml), sd_root=sd_root, title="LiveEmbeddedInterop")
+    daw_zip = tmp_path / "live_embedded.dawproject"
+    write_dawproject(plan, daw_zip)
+    validate_dawproject_zip(daw_zip)
+
+    preset_paths: list[Path] = []
+    expected_embedded: dict[str, int] = {}
+    with zipfile.ZipFile(daw_zip, "r") as zf:
+        for ps in plan.plugin_states:
+            if ps.class_id != DELUGE_SYNTH_COMPONENT_CID:
+                continue
+            fname = Path(ps.archive_path).name
+            dest = tmp_path / fname
+            dest.write_bytes(zf.read(ps.archive_path))
+            preset_paths.append(dest)
+            expected_embedded[fname] = len(ps.embedded_assets)
+
+    cmd = [
+        str(_SMOKE_HOST_BIN),
+        "--no-gui",
+        "--verify-vstpreset",
+        str(_DELUGE_SYNTH_VST3),
+        *(str(p) for p in preset_paths),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+    assert proc.returncode == 0, (
+        f"deluge_vst3_smoke_host failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    )
+
+    seen: set[str] = set()
+    for line in proc.stdout.splitlines():
+        m = _PRESET_OK_RE.match(line.strip())
+        if m is None:
+            continue
+        fname, _patch_name, sample_flag, rms_str, peak_str, embedded_str = m.groups()
+        seen.add(fname)
+        assert sample_flag == "1"
+        rms_val = float(rms_str)
+        peak_val = float(peak_str)
+        assert peak_val <= 4.0
+        exp_cnt = expected_embedded[fname]
+        assert embedded_str is not None and int(embedded_str) == exp_cnt
+        if exp_cnt > 0:
+            assert rms_val > 1e-4, f"{fname} expected non-silent output, got rms={rms_val}"
+        else:
+            assert rms_val == pytest.approx(0.0, abs=1e-6)
+
+    assert seen == set(expected_embedded.keys())

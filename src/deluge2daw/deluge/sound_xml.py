@@ -6,7 +6,7 @@ import copy
 import re
 import xml.etree.ElementTree as ET
 
-from deluge2daw.deluge.ir import DelugeSong, InstrumentClip, ReverbSpec, SoundOutput
+from deluge2daw.deluge.ir import DelugeSong, InstrumentClip, ReverbSpec, SampleZone, SoundOutput
 
 _DEFAULT_FIRMWARE_VERSION = "c1.3.0"
 _DEFAULT_COMPAT_FIRMWARE = "4.1.0"
@@ -144,6 +144,30 @@ def _resolve_earliest_compatible_firmware(sound_elem: ET.Element, song: DelugeSo
     return _DEFAULT_COMPAT_FIRMWARE
 
 
+_LOOP_MODE_TO_INT: dict[str, int] = {
+    "cut": 0,
+    "once": 1,
+    "loop": 2,
+    "stretch": 3,
+    "0": 0,
+    "1": 1,
+    "2": 2,
+    "3": 3,
+}
+
+
+def _build_zone_attrs(zone: SampleZone) -> dict[str, str]:
+    zone_attrs = {
+        "startSamplePos": str(zone.start_sample_pos),
+        "endSamplePos": str(zone.end_sample_pos),
+    }
+    if zone.start_loop_pos:
+        zone_attrs["startLoopPos"] = str(zone.start_loop_pos)
+    if zone.end_loop_pos:
+        zone_attrs["endLoopPos"] = str(zone.end_loop_pos)
+    return zone_attrs
+
+
 def _synthesize_sound_element(sound_output: SoundOutput) -> ET.Element:
     """Build a minimal `<sound>` XML tree when `SoundOutput.raw_sound_xml` is empty."""
     sound_el = ET.Element(
@@ -161,17 +185,71 @@ def _synthesize_sound_element(sound_output: SoundOutput) -> ET.Element:
         },
     )
     for osc_tag, osc in (("osc1", sound_output.osc1), ("osc2", sound_output.osc2)):
-        osc_attrs: dict[str, str] = {
-            "type": osc.osc_type,
-            "transpose": str(osc.transpose),
-            "cents": str(osc.cents),
-            "retrigPhase": str(osc.retrig_phase),
-        }
-        if osc.index == 2 and osc.oscillator_sync:
-            osc_attrs["oscillatorSync"] = "1"
-        if osc.file_name:
+        osc_type_lower = (osc.osc_type or "").lower()
+        is_sample_osc = osc_type_lower == "sample" and sound_output.mode.lower() != "fm"
+        is_wavetable_osc = osc_type_lower == "wavetable" and sound_output.mode.lower() != "fm"
+
+        if is_sample_osc:
+            loop_int = _LOOP_MODE_TO_INT.get((osc.loop_mode or "cut").lower(), 0)
+            osc_attrs: dict[str, str] = {
+                "type": osc.osc_type,
+                "loopMode": str(loop_int),
+                "reversed": "1" if osc.reversed else "0",
+                "timeStretchEnable": "1" if osc.time_stretch_enable else "0",
+                "timeStretchAmount": str(osc.time_stretch_amount),
+            }
+            if not osc.sample_ranges:
+                if osc.transpose != 0:
+                    osc_attrs["transpose"] = str(osc.transpose)
+                if osc.cents != 0:
+                    osc_attrs["cents"] = str(osc.cents)
+            if osc.linear_interpolation:
+                osc_attrs["linearInterpolation"] = "1"
+        else:
+            osc_attrs = {
+                "type": osc.osc_type,
+                "transpose": str(osc.transpose),
+                "cents": str(osc.cents),
+                "retrigPhase": str(osc.retrig_phase),
+            }
+            if osc.index == 2 and osc.oscillator_sync:
+                osc_attrs["oscillatorSync"] = "1"
+
+        if not osc.sample_ranges and osc.file_name:
             osc_attrs["fileName"] = osc.file_name
-        ET.SubElement(sound_el, osc_tag, osc_attrs)
+
+        osc_el = ET.SubElement(sound_el, osc_tag, osc_attrs)
+
+        if osc.sample_ranges and (is_sample_osc or is_wavetable_osc):
+            container_tag = "wavetableRanges" if is_wavetable_osc else "sampleRanges"
+            item_tag = "wavetableRange" if is_wavetable_osc else "sampleRange"
+            ranges_el = ET.SubElement(osc_el, container_tag)
+            for idx, sr in enumerate(osc.sample_ranges):
+                item_attrs: dict[str, str] = {}
+                if sr.range_top_note is not None and idx != len(osc.sample_ranges) - 1:
+                    item_attrs["rangeTopNote"] = str(sr.range_top_note)
+                if sr.file_name:
+                    item_attrs["fileName"] = sr.file_name
+                if is_sample_osc:
+                    if sr.transpose:
+                        item_attrs["transpose"] = str(sr.transpose)
+                    if sr.cents:
+                        item_attrs["cents"] = str(sr.cents)
+                item_el = ET.SubElement(ranges_el, item_tag, item_attrs)
+                if is_sample_osc and (
+                    sr.zone.start_sample_pos
+                    or sr.zone.end_sample_pos
+                    or sr.zone.start_loop_pos
+                    or sr.zone.end_loop_pos
+                ):
+                    ET.SubElement(item_el, "zone", _build_zone_attrs(sr.zone))
+        elif is_sample_osc and (
+            osc.zone.start_sample_pos
+            or osc.zone.end_sample_pos
+            or osc.zone.start_loop_pos
+            or osc.zone.end_loop_pos
+        ):
+            ET.SubElement(osc_el, "zone", _build_zone_attrs(osc.zone))
 
     for lfo_tag, lfo in (
         ("lfo1", sound_output.lfo1),

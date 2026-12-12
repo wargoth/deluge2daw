@@ -8,6 +8,9 @@ import math
 from pathlib import Path
 
 from deluge2daw.vstpreset import (
+    ASSET_KIND_AUTO,
+    ASSET_KIND_SAMPLE,
+    ASSET_KIND_WAVETABLE,
     DELUGE_FX_COMPONENT_CID,
     DELUGE_FX_NAME,
     DELUGE_FX_VENDOR,
@@ -16,7 +19,15 @@ from deluge2daw.vstpreset import (
     DELUGE_SYNTH_NAME,
     DELUGE_SYNTH_VENDOR,
     DELUGE_SYNTH_VERSION,
+    MAX_EMBEDDED_ASSETS,
+    MAX_EMBEDDED_ASSET_BYTES,
+    MAX_EMBEDDED_KEY_BYTES,
+    MAX_EMBEDDED_TOTAL_BYTES,
+    EmbeddedAudioAsset,
+    ascii_lower_key,
+    build_deluge_synth_comp_state,
     build_vstpreset_bytes,
+    canonicalize_embedded_asset_key,
 )
 from deluge2daw.deluge.fx_xml import (
     build_deluge_fx_preset_xml,
@@ -128,58 +139,95 @@ def inspect_audio_file(file_path: str | Path) -> tuple[int, int, int, int, str]:
     return info.channels, info.sample_rate, info.num_frames, info.bit_depth, info.container_format
 
 
+def _safe_normalize_sample_path(raw_path: str) -> str:
+    try:
+        return normalize_deluge_sample_path(raw_path)
+    except ValueError:
+        return ""
+
+
+def _lookup_sample_asset(
+    sample_registry: Mapping[str, SampleAssetPlan],
+    norm_path: str,
+) -> SampleAssetPlan | None:
+    if not norm_path:
+        return None
+    direct = sample_registry.get(norm_path)
+    if direct is not None:
+        return direct
+    lower_target = ascii_lower_key(norm_path)
+    for key, plan in sample_registry.items():
+        if ascii_lower_key(key) == lower_target:
+            return plan
+    return None
+
+
 def _build_sample_registry(
     song: DelugeSong,
     sd_root: str | Path | None,
     notices: list[ConversionNotice],
+    *,
+    synth_plugin: str = "deluge-vst",
 ) -> dict[str, SampleAssetPlan]:
     """Collect, deduplicate, and resolve all sample paths referenced across a `DelugeSong`."""
-    candidates: list[tuple[str, bool, str]] = []
+    candidates: list[tuple[str, bool, str, bool]] = []
 
     for out in song.outputs:
         if isinstance(out, SoundOutput):
+            sound_needs_audio_dir = synth_plugin != "deluge-vst"
             for osc in (out.osc1, out.osc2):
                 if osc.file_name:
-                    candidates.append((osc.file_name, osc.reversed, f"sound:{out.name}"))
+                    candidates.append(
+                        (osc.file_name, osc.reversed, f"sound:{out.name}", sound_needs_audio_dir)
+                    )
                 for sr in osc.sample_ranges:
                     if sr.file_name:
-                        candidates.append((sr.file_name, osc.reversed, f"sound:{out.name}"))
+                        candidates.append(
+                            (sr.file_name, osc.reversed, f"sound:{out.name}", sound_needs_audio_dir)
+                        )
         elif isinstance(out, KitOutput):
             for drum in out.drums:
                 if isinstance(drum, SampleDrum):
                     if drum.file_name:
                         candidates.append(
-                            (drum.file_name, drum.reversed, f"kit:{out.name}:{drum.name}")
+                            (drum.file_name, drum.reversed, f"kit:{out.name}:{drum.name}", True)
                         )
                     for sr in drum.sample_ranges:
                         if sr.file_name:
                             candidates.append(
-                                (sr.file_name, drum.reversed, f"kit:{out.name}:{drum.name}")
+                                (sr.file_name, drum.reversed, f"kit:{out.name}:{drum.name}", True)
                             )
 
     for clip in (*song.session_clips, *song.arrangement_only_clips):
         if isinstance(clip, AudioClip) and clip.file_path:
-            candidates.append((clip.file_path, clip.reversed, f"audioClip:{clip.name}"))
+            candidates.append((clip.file_path, clip.reversed, f"audioClip:{clip.name}", True))
 
     registry: dict[str, SampleAssetPlan] = {}
-    for raw_path, is_rev, ctx in candidates:
-        norm = normalize_deluge_sample_path(raw_path)
+    seen_lower_to_key: dict[str, str] = {}
+    for raw_path, is_rev, ctx, needs_audio_dir in candidates:
+        norm = _safe_normalize_sample_path(raw_path)
         if not norm:
             continue
-        if norm in registry:
-            existing = registry[norm]
+        lower_norm = ascii_lower_key(norm)
+        existing_key = seen_lower_to_key.get(lower_norm)
+        if existing_key is not None:
+            existing = registry[existing_key]
             new_rev = existing.reversed_variant_needed or is_rev
             new_fwd = existing.forward_variant_needed or (not is_rev)
+            new_bundle = existing.bundle_in_audio_dir or needs_audio_dir
             if (
                 new_rev != existing.reversed_variant_needed
                 or new_fwd != existing.forward_variant_needed
+                or new_bundle != existing.bundle_in_audio_dir
             ):
-                registry[norm] = replace(
+                registry[existing_key] = replace(
                     existing,
                     reversed_variant_needed=new_rev,
                     forward_variant_needed=new_fwd,
+                    bundle_in_audio_dir=new_bundle,
                 )
             continue
+        seen_lower_to_key[lower_norm] = norm
 
         resolved = resolve_sd_path(norm, sd_root)
         archive_path = sanitize_archive_sample_path(norm, reversed=False)
@@ -200,6 +248,7 @@ def _build_sample_registry(
                 format=info.container_format,
                 reversed_variant_needed=is_rev,
                 forward_variant_needed=not is_rev,
+                bundle_in_audio_dir=needs_audio_dir,
             )
         else:
             ext = Path(norm).suffix.lower()
@@ -218,6 +267,7 @@ def _build_sample_registry(
                 format=fmt,
                 reversed_variant_needed=is_rev,
                 forward_variant_needed=not is_rev,
+                bundle_in_audio_dir=needs_audio_dir,
             )
             notices.append(
                 ConversionNotice(
@@ -229,6 +279,171 @@ def _build_sample_registry(
             )
 
     return registry
+
+
+def _collect_deluge_synth_embedded_assets(
+    out: SoundOutput,
+    *,
+    track_id: str,
+    sample_registry: Mapping[str, SampleAssetPlan],
+    notices: list[ConversionNotice],
+) -> tuple[tuple[EmbeddedAudioAsset, ...], tuple[str, ...], bool]:
+    """Collect, deduplicate, and budget-check wavetable/sample assets for a `DelugeSynth` preset.
+
+    Returns `(assets, unresolved_or_skipped_paths, has_sample_or_wavetable_osc)`.
+    """
+    if out.mode.lower() == "fm":
+        return (), (), False
+
+    registry_lower = {ascii_lower_key(k): v for k, v in sample_registry.items()}
+    embedded: list[EmbeddedAudioAsset] = []
+    embedded_index_by_lower: dict[str, int] = {}
+    seen_lower: set[str] = set()
+    unresolved_paths: list[str] = []
+    over_budget_paths: list[str] = []
+    total_bytes = 0
+    has_sample_or_wt_osc = False
+    empty_osc_spec = False
+
+    for osc in (out.osc1, out.osc2):
+        osc_type_lower = (osc.osc_type or "").lower()
+        if osc_type_lower not in ("sample", "wavetable"):
+            continue
+        has_sample_or_wt_osc = True
+        asset_kind = ASSET_KIND_WAVETABLE if osc_type_lower == "wavetable" else ASSET_KIND_SAMPLE
+
+        if osc.sample_ranges:
+            raw_paths = [sr.file_name for sr in osc.sample_ranges if sr.file_name]
+            if not raw_paths and osc.file_name:
+                raw_paths = [osc.file_name]
+        else:
+            raw_paths = [osc.file_name] if osc.file_name else []
+
+        if not raw_paths:
+            empty_osc_spec = True
+            continue
+
+        for raw_path in raw_paths:
+            try:
+                norm = canonicalize_embedded_asset_key(raw_path)
+            except ValueError:
+                empty_osc_spec = True
+                continue
+            if not norm:
+                empty_osc_spec = True
+                continue
+            lower_key = ascii_lower_key(norm)
+            if len(norm.encode("utf-8")) > MAX_EMBEDDED_KEY_BYTES:
+                if lower_key not in seen_lower:
+                    seen_lower.add(lower_key)
+                    unresolved_paths.append(norm[:64] + "...")
+                continue
+            if lower_key in seen_lower:
+                existing_idx = embedded_index_by_lower.get(lower_key)
+                if existing_idx is not None and embedded[existing_idx].kind != asset_kind:
+                    embedded[existing_idx] = replace(
+                        embedded[existing_idx],
+                        kind=ASSET_KIND_AUTO,
+                    )
+                continue
+
+            sample_plan = sample_registry.get(norm) or registry_lower.get(lower_key)
+            if sample_plan is None or not sample_plan.exists or not sample_plan.resolved_path:
+                seen_lower.add(lower_key)
+                unresolved_paths.append(norm)
+                continue
+
+            resolved_file = Path(sample_plan.resolved_path)
+            try:
+                file_size = resolved_file.stat().st_size
+            except OSError:
+                seen_lower.add(lower_key)
+                unresolved_paths.append(norm)
+                continue
+
+            if file_size <= 0:
+                seen_lower.add(lower_key)
+                unresolved_paths.append(norm)
+                continue
+
+            if len(embedded) >= MAX_EMBEDDED_ASSETS:
+                seen_lower.add(lower_key)
+                over_budget_paths.append(f"{norm} (exceeds max {MAX_EMBEDDED_ASSETS} assets)")
+                unresolved_paths.append(norm)
+                continue
+
+            if file_size > MAX_EMBEDDED_ASSET_BYTES:
+                seen_lower.add(lower_key)
+                over_budget_paths.append(
+                    f"{norm} ({file_size} bytes > {MAX_EMBEDDED_ASSET_BYTES})"
+                )
+                unresolved_paths.append(norm)
+                continue
+
+            if total_bytes + file_size > MAX_EMBEDDED_TOTAL_BYTES:
+                seen_lower.add(lower_key)
+                over_budget_paths.append(
+                    f"{norm} (total > {MAX_EMBEDDED_TOTAL_BYTES} bytes)"
+                )
+                unresolved_paths.append(norm)
+                continue
+
+            try:
+                raw_bytes = resolved_file.read_bytes()
+            except OSError:
+                seen_lower.add(lower_key)
+                unresolved_paths.append(norm)
+                continue
+
+            if not raw_bytes:
+                seen_lower.add(lower_key)
+                unresolved_paths.append(norm)
+                continue
+
+            if len(raw_bytes) > MAX_EMBEDDED_ASSET_BYTES:
+                seen_lower.add(lower_key)
+                over_budget_paths.append(
+                    f"{norm} ({len(raw_bytes)} bytes > {MAX_EMBEDDED_ASSET_BYTES})"
+                )
+                unresolved_paths.append(norm)
+                continue
+
+            if total_bytes + len(raw_bytes) > MAX_EMBEDDED_TOTAL_BYTES:
+                seen_lower.add(lower_key)
+                over_budget_paths.append(
+                    f"{norm} (total > {MAX_EMBEDDED_TOTAL_BYTES} bytes)"
+                )
+                unresolved_paths.append(norm)
+                continue
+
+            seen_lower.add(lower_key)
+            total_bytes += len(raw_bytes)
+            embedded_index_by_lower[lower_key] = len(embedded)
+            embedded.append(
+                EmbeddedAudioAsset(
+                    key=norm,
+                    kind=asset_kind,
+                    data=raw_bytes,
+                )
+            )
+
+    if over_budget_paths:
+        notices.append(
+            ConversionNotice(
+                code="DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE",
+                message=(
+                    f"Synth output {out.name!r} skipped embedding oversized/excess assets: "
+                    f"{', '.join(over_budget_paths)}"
+                ),
+                level="warning",
+                context=track_id,
+            )
+        )
+
+    if empty_osc_spec:
+        unresolved_paths.append("<unspecified>")
+
+    return tuple(embedded), tuple(unresolved_paths), has_sample_or_wt_osc
 
 
 def _arp_configs_differ(a: ArpSpec | None, b: ArpSpec | None) -> bool:
@@ -540,8 +755,8 @@ def _build_audio_clip_plan(
             section_id=clip.section if 0 <= clip.section < 255 else 0,
         )
     )
-    norm_path = normalize_deluge_sample_path(clip.file_path)
-    asset = sample_registry.get(norm_path) if norm_path else None
+    norm_path = _safe_normalize_sample_path(clip.file_path)
+    asset = _lookup_sample_asset(sample_registry, norm_path)
     sr = asset.sample_rate if (asset is not None and asset.sample_rate > 0) else 44100
 
     raw_start = max(0, clip.start_sample_pos)
@@ -781,8 +996,8 @@ def _build_kit_drum_plans(
         raw_active = {k: v.current_value for k, v in row_params.items()}
 
         if isinstance(drum, SampleDrum):
-            norm_path = normalize_deluge_sample_path(drum.file_name)
-            asset = sample_registry.get(norm_path) if norm_path else None
+            norm_path = _safe_normalize_sample_path(drum.file_name)
+            asset = _lookup_sample_asset(sample_registry, norm_path)
             sr = asset.sample_rate if (asset is not None and asset.sample_rate > 0) else 44100
             raw_z_start = max(0, drum.zone.start_sample_pos)
             raw_z_end = max(raw_z_start, drum.zone.end_sample_pos)
@@ -1750,7 +1965,9 @@ def build_song_plan(
             )
         )
 
-    sample_registry = _build_sample_registry(song, sd_root=sd_root, notices=notices)
+    sample_registry = _build_sample_registry(
+        song, sd_root=sd_root, notices=notices, synth_plugin=eff_synth_plugin
+    )
     outputs_by_idx: dict[int, OutputTrack] = {o.output_index: o for o in song.outputs}
     all_ir_clips = (*song.session_clips, *song.arrangement_only_clips)
 
@@ -2039,9 +2256,18 @@ def build_song_plan(
                 patch_name=track_name,
                 mpe_enabled=mpe_enabled,
             )
+            embedded_assets, unresolved_assets, has_sample_or_wt_osc = (
+                _collect_deluge_synth_embedded_assets(
+                    out,
+                    track_id=track_id,
+                    sample_registry=sample_registry,
+                    notices=notices,
+                )
+            )
+            comp_state = build_deluge_synth_comp_state(state_xml, embedded_assets)
             preset_bytes = build_vstpreset_bytes(
                 DELUGE_SYNTH_COMPONENT_CID,
-                state_xml.encode("utf-8"),
+                comp_state,
             )
             device_id = f"{track_id}_synth"
             archive_path = f"plugins/{device_id}.vstpreset"
@@ -2053,6 +2279,7 @@ def build_song_plan(
                     class_id=DELUGE_SYNTH_COMPONENT_CID,
                     state_xml=state_xml,
                     preset_bytes=preset_bytes,
+                    embedded_assets=tuple(asset.key for asset in embedded_assets),
                 )
             )
             track_devices: tuple[DevicePlan, ...] = (
@@ -2082,22 +2309,54 @@ def build_song_plan(
                     context=track_id,
                 )
             )
-            if out.osc1.osc_type in ("sample", "wavetable") or out.osc2.osc_type in (
-                "sample",
-                "wavetable",
-            ):
-                notices.append(
-                    ConversionNotice(
-                        code="DELUGE_VST_SAMPLE_OSC_UNSUPPORTED",
-                        message=(
-                            f"Synth output {out.name!r} uses sample/wavetable oscillator "
-                            f"(osc1={out.osc1.osc_type}, osc2={out.osc2.osc_type}); "
-                            f"{DELUGE_SYNTH_NAME} preserves metadata but renders silence for sample/wavetable oscillators"
-                        ),
-                        level="notice",
-                        context=track_id,
+            if out.mode.lower() != "fm" and has_sample_or_wt_osc:
+                if embedded_assets:
+                    total_kib = sum(len(a.data) for a in embedded_assets) / 1024.0
+                    notices.append(
+                        ConversionNotice(
+                            code="DELUGE_VST_EMBEDDED_AUDIO",
+                            message=(
+                                f"Embedded {len(embedded_assets)} wavetable/sample asset(s) "
+                                f"({total_kib:.1f} KiB) into {archive_path}"
+                            ),
+                            level="notice",
+                            context=track_id,
+                        )
                     )
-                )
+                if unresolved_assets:
+                    notices.append(
+                        ConversionNotice(
+                            code="DELUGE_VST_SAMPLE_OSC_UNSUPPORTED",
+                            message=(
+                                f"Synth output {out.name!r} uses sample/wavetable oscillator "
+                                f"(osc1={out.osc1.osc_type}, osc2={out.osc2.osc_type}) with "
+                                f"missing/unembedded asset(s): {', '.join(unresolved_assets)}; "
+                                f"{DELUGE_SYNTH_NAME} renders silence for unembedded assets"
+                            ),
+                            level="notice",
+                            context=track_id,
+                        )
+                    )
+                if any(
+                    (osc.osc_type or "").lower() == "sample"
+                    and (
+                        (osc.loop_mode or "").lower() == "stretch"
+                        or osc.time_stretch_enable
+                        or osc.time_stretch_amount != 0
+                    )
+                    for osc in (out.osc1, out.osc2)
+                ):
+                    notices.append(
+                        ConversionNotice(
+                            code="DELUGE_VST_SAMPLE_STRETCH_APPROX",
+                            message=(
+                                f"Synth output {out.name!r} uses time-stretching/STRETCH loop mode; "
+                                f"{DELUGE_SYNTH_NAME} falls back to pitched sample playback without granular time-stretching"
+                            ),
+                            level="notice",
+                            context=track_id,
+                        )
+                    )
         elif is_deluge_fx_track:
             # Double-FX avoidance: DelugeFX renders internal FX; Channel keeps mixer volume & pan (Q-FX4).
             vol_lin = deluge_volume_to_linear(vol_curve.current_value) if vol_curve is not None else 0.8

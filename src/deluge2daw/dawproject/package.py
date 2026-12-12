@@ -62,6 +62,8 @@ def _collect_audio_payloads(
 
     if bundle_plan_samples and plan is not None:
         for sample in plan.samples:
+            if not sample.bundle_in_audio_dir:
+                continue
             if not sample.exists or not sample.resolved_path:
                 continue
             resolved = Path(sample.resolved_path)

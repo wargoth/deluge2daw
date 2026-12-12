@@ -117,6 +117,7 @@ class SampleAssetPlan:
     format: str = "wav"
     reversed_variant_needed: bool = False
     forward_variant_needed: bool = True
+    bundle_in_audio_dir: bool = True
 
 
 @dataclass(frozen=True)
@@ -336,6 +337,7 @@ class PluginStateAssetPlan:
     class_id: str
     state_xml: str
     preset_bytes: bytes
+    embedded_assets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

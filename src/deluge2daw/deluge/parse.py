@@ -318,11 +318,12 @@ def _parse_osc(elem: ET.Element | None, index: int, default_type: str = "saw") -
     loop_mode = _LOOP_MODE_MAP.get(raw_loop_mode, raw_loop_mode)
 
     sample_ranges: list[SampleRange] = []
-    sr_container = elem.find("sampleRanges")
-    if sr_container is not None:
-        for child in sr_container:
-            if child.tag == "sampleRange":
-                sample_ranges.append(_parse_sample_range(child))
+    for container_tag in ("sampleRanges", "wavetableRanges"):
+        sr_container = elem.find(container_tag)
+        if sr_container is not None:
+            for child in sr_container:
+                if child.tag in ("sampleRange", "wavetableRange"):
+                    sample_ranges.append(_parse_sample_range(child))
 
     zone = _parse_zone(elem.find("zone"))
     file_name = get_tag_or_attr(elem, "fileName", "") or ""
