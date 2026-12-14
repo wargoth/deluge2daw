@@ -1217,6 +1217,7 @@ def assert_song_plan_roundtrip(
             assert r_trk.content_type == "tracks"
             assert r_trk.role == "submix"
             child_by_id = {ct.id: ct for ct in r_trk.child_tracks}
+            p_child_by_id = {pct.track_id: pct for pct in p_trk.child_tracks}
             sample_drums = [d for d in p_trk.kit_drums if d.drum_type == "sample"]
             for drum in sample_drums:
                 d_id = f"{p_trk.track_id}_d{drum.drum_index}"
@@ -1228,6 +1229,34 @@ def assert_song_plan_roundtrip(
                     assert ct.muted == drum.muted
                     assert abs(ct.volume_linear - drum.volume_linear) <= 1e-6
                     assert abs(ct.pan_norm - drum.pan_norm) <= 1e-6
+                    p_ct = p_child_by_id.get(d_id)
+                    if p_ct is not None:
+                        _assert_channel_devices_match(
+                            p_ct.devices,
+                            ct.devices,
+                            read_proj.archive_entries,
+                        )
+                        child_vst_param_ids = {
+                            vp.id
+                            for d in ct.devices
+                            if d.device_tag == "Vst3Plugin"
+                            for vp in d.parameters
+                            if vp.id
+                        }
+                        exp_child_envs = [
+                            e
+                            for e in p_ct.envelopes
+                            if e.points
+                            and not e.is_static_override
+                            and e.target_kind in ("param", "transpose", "vst3_param")
+                        ]
+                        act_child_envs = read_proj.arrangement_envelopes_by_track.get(d_id, ())
+                        _assert_envelopes_match(
+                            exp_child_envs,
+                            act_child_envs,
+                            beat_tol=beat_tol,
+                            valid_vst3_param_ids=child_vst_param_ids,
+                        )
             midi_id = f"{p_trk.track_id}_midi"
             if midi_id in child_by_id:
                 m_ct = child_by_id[midi_id]

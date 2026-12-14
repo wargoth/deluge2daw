@@ -157,6 +157,7 @@ class NoteClipPlan:
     param_diffs: dict[str, int] = field(default_factory=dict)
     drum_param_diffs: dict[int, dict[str, int]] = field(default_factory=dict)
     drum_audio_hits: dict[int, tuple[NotePlan, ...]] = field(default_factory=dict)
+    drum_loop_length_beats: dict[int, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

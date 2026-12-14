@@ -384,6 +384,12 @@ class SampleDrum(DrumSource):
     lpf_mode: str = "24dB"
     hpf_mode: str = "HPLadder"
     mod_fx_type: str = "none"
+    filter_route: str = "H2L"
+    clipping_amount: int = 0
+    delay: DelaySpec | None = None
+    sidechain: SidechainSpec | None = None
+    audio_compressor: CompressorSpec | None = None
+    stutter: StutterSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -403,6 +409,12 @@ class SynthDrum(DrumSource):
     lpf_mode: str = "24dB"
     hpf_mode: str = "HPLadder"
     mod_fx_type: str = "none"
+    filter_route: str = "H2L"
+    clipping_amount: int = 0
+    delay: DelaySpec | None = None
+    sidechain: SidechainSpec | None = None
+    audio_compressor: CompressorSpec | None = None
+    stutter: StutterSpec | None = None
 
 
 @dataclass(frozen=True)

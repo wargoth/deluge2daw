@@ -5,9 +5,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 import io
 from pathlib import Path
+import xml.etree.ElementTree as ET
 import zipfile
 
-from deluge2daw.dawproject.builder import build_metadata_xml, build_project_xml
+from deluge2daw.dawproject.builder import (
+    build_metadata_xml,
+    build_project_element,
+    serialize_xml_element,
+)
 from deluge2daw.semantics.ir_plan import SongPlan
 from deluge2daw.semantics.samples import (
     aiff_to_wav_bytes,
@@ -99,15 +104,30 @@ def _collect_audio_payloads(
     return collected
 
 
+def _collect_referenced_state_paths(project_el: ET.Element) -> set[str]:
+    """Collect all internal `<State external="false" path="..."/>` archive paths from `project_el`."""
+    paths: set[str] = set()
+    for state_el in project_el.iter("State"):
+        raw_path = state_el.attrib.get("path", "")
+        is_external = state_el.attrib.get("external", "false").strip().lower() == "true"
+        if raw_path and not is_external:
+            paths.add(_normalize_archive_extra_path(raw_path))
+    return paths
+
+
 def _collect_extra_payloads(
     plan: SongPlan | None,
     extra_files: Mapping[str, bytes | str | Path] | None,
+    *,
+    referenced_state_paths: set[str] | None = None,
 ) -> dict[str, bytes]:
     collected: dict[str, bytes] = {}
 
     if plan is not None:
         for plugin_state in plan.plugin_states:
             arc_path = _normalize_archive_extra_path(plugin_state.archive_path)
+            if referenced_state_paths is not None and arc_path not in referenced_state_paths:
+                continue
             collected[arc_path] = bytes(plugin_state.preset_bytes)
 
     if extra_files:
@@ -181,14 +201,20 @@ def build_dawproject_bytes(
         if bundle_audio is not None
         else (bool(plan.bundle_audio) and bool(bundle_plan_samples))
     )
-    proj_xml = build_project_xml(plan, kit_mode=kit_mode, bundle_audio=eff_bundle)
+    proj_el, _ = build_project_element(plan, kit_mode=kit_mode, bundle_audio=eff_bundle)
+    proj_xml = serialize_xml_element(proj_el)
     meta_xml = build_metadata_xml(plan)
+    referenced_states = _collect_referenced_state_paths(proj_el)
     merged_audio = _collect_audio_payloads(
         plan,
         audio_files,
         bundle_plan_samples=eff_bundle and bool(bundle_plan_samples),
     )
-    merged_extra = _collect_extra_payloads(plan, extra_files)
+    merged_extra = _collect_extra_payloads(
+        plan,
+        extra_files,
+        referenced_state_paths=referenced_states,
+    )
     return package_dawproject_bytes(
         proj_xml,
         meta_xml,

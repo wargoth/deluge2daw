@@ -9,9 +9,11 @@ from deluge2daw.deluge.ir import (
     CompressorSpec,
     DelaySpec,
     DelugeSong,
+    DrumSource,
     OutputTrack,
     ParamCurve,
     ReverbSpec,
+    SampleDrum,
     SidechainSpec,
     StutterSpec,
 )
@@ -151,6 +153,32 @@ def deluge_sync_type_to_index(raw_sync_type: int) -> int:
 def merged_output_params(output: OutputTrack) -> dict[str, ParamCurve]:
     """Merge `output.default_params` and `output.active_params` (active overrides default; Q-FX5)."""
     return {**output.default_params, **output.active_params}
+
+
+def merged_drum_params(drum: DrumSource) -> dict[str, ParamCurve]:
+    """Merge `drum.default_params` and `drum.active_params` (active overrides default; Q-FX5)."""
+    return {**drum.default_params, **drum.active_params}
+
+
+def drum_sidechain_duck_amount(drum: DrumSource) -> float:
+    """Resolve SoundDrum sidechain ducking magnitude in `[0.0, 1.0]` (including compressor patch cables)."""
+    merged = merged_drum_params(drum)
+    sc_vol_curve = merged.get("sidechainCompressorVolume")
+    if sc_vol_curve is not None and sc_vol_curve.current_value > _INT32_MIN:
+        return _q31_to_norm01(sc_vol_curve.current_value)
+    sidechain = getattr(drum, "sidechain", None)
+    if sidechain is not None and sidechain.volume > 0:
+        return max(0.0, min(1.0, float(sidechain.volume) / 2147483647.0))
+    cable_amounts = [
+        c.amount
+        for c in drum.patch_cables
+        if c.source.strip().lower() == "compressor"
+        and c.destination.strip() in ("volumePostReverbSend", "volume", "volumePostFX")
+        and c.amount > 0
+    ]
+    if cable_amounts:
+        return max(0.0, min(1.0, float(max(cable_amounts)) / 2147483647.0))
+    return 0.0
 
 
 def normalize_mod_fx_type(
@@ -307,6 +335,26 @@ def has_active_deluge_fx(
     )
 
 
+def has_active_drum_deluge_fx(
+    drum: SampleDrum,
+    automated_or_diff_params: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """Return True if `drum` has any non-neutral row FX stage, compressor cable, or automated FX param."""
+    if drum_sidechain_duck_amount(drum) > 0.0:
+        return True
+    merged = merged_drum_params(drum)
+    return _has_active_fx_common(
+        lpf_mode=drum.lpf_mode,
+        mod_fx_type=drum.mod_fx_type,
+        clipping_amount=drum.clipping_amount,
+        audio_compressor=drum.audio_compressor,
+        params=merged,
+        sidechain=drum.sidechain,
+        automated_or_diff_params=set(automated_or_diff_params),
+        is_master=False,
+    )
+
+
 def has_active_song_deluge_fx(song: DelugeSong) -> bool:
     """Return True if `song` master/global FX stages are non-neutral (excluding songParams reverb/sidechain)."""
     return _has_active_fx_common(
@@ -360,39 +408,27 @@ def _resolve_song_firmware(song: DelugeSong) -> tuple[str, str]:
     return fw, compat
 
 
-def build_deluge_fx_preset_xml(
-    output: OutputTrack | None,
-    song: DelugeSong,
+def _build_deluge_fx_preset_xml_from_fields(
     *,
-    is_master: bool = False,
+    params: Mapping[str, ParamCurve],
+    lpf_mode: str,
+    hpf_mode: str,
+    filter_route: str,
+    mod_fx_raw: str,
+    clipping_amount: int,
+    delay_spec: DelaySpec | None,
+    sc_spec: SidechainSpec | None,
+    comp_spec: CompressorSpec | None,
+    stutter_spec: StutterSpec | None,
+    song: DelugeSong,
+    is_master: bool,
     automated_params: set[str] | frozenset[str] = frozenset(),
+    cable_duck_norm: float = 0.0,
 ) -> str:
-    """Build UTF-8 `<delugeFxPreset version="1">` XML for `DelugeFX` `Comp` chunk state."""
-    effective_master = bool(is_master or output is None)
-    if effective_master:
-        params: Mapping[str, ParamCurve] = song.song_params
-        lpf_mode = _normalize_filter_mode(song.lpf_mode, "24dB")
-        hpf_mode = _normalize_filter_mode(song.hpf_mode, "HPLadder")
-        filter_route = _normalize_filter_route(song.filter_route)
-        mod_fx_raw = song.mod_fx_type
-        clipping_amount = int(song.clipping_amount)
-        delay_spec: DelaySpec | None = song.delay
-        sc_spec: SidechainSpec | None = None
-        comp_spec: CompressorSpec | None = song.audio_compressor
-        stutter_spec: StutterSpec | None = song.stutter
-    else:
-        assert output is not None
-        params = merged_output_params(output)
-        lpf_mode = _normalize_filter_mode(output.lpf_mode, "24dB")
-        hpf_mode = _normalize_filter_mode(output.hpf_mode, "HPLadder")
-        filter_route = _normalize_filter_route(output.filter_route)
-        mod_fx_raw = output.mod_fx_type
-        clipping_amount = int(output.clipping_amount)
-        delay_spec = output.delay
-        sc_spec = output.sidechain
-        comp_spec = output.audio_compressor
-        stutter_spec = output.stutter
-
+    """Build UTF-8 `<delugeFxPreset version="1">` XML from explicit ModControllableAudio fields."""
+    norm_lpf_mode = _normalize_filter_mode(lpf_mode, "24dB")
+    norm_hpf_mode = _normalize_filter_mode(hpf_mode, "HPLadder")
+    norm_filter_route = _normalize_filter_route(filter_route)
     mod_fx_type = normalize_mod_fx_type(mod_fx_raw, params, automated_params)
 
     # Wavefold (Q-FX5): absent defaults to 0 (NOT 0.5)
@@ -403,7 +439,7 @@ def build_deluge_fx_preset_xml(
     )
 
     # Sidechain ducking & tempo sync (Q-FX7, Q-FX8)
-    if effective_master:
+    if is_master:
         sc_duck_str = "0"
         sc_midi_trig = "0"
         sc_sync_internal = 0
@@ -418,6 +454,8 @@ def build_deluge_fx_preset_xml(
             sc_duck_str = _fmt_vst_float(_q31_to_norm01(sc_vol_curve.current_value))
         elif sc_spec is not None and sc_spec.volume > 0:
             sc_duck_str = _fmt_vst_float(max(0.0, min(1.0, float(sc_spec.volume) / 2147483647.0)))
+        elif cable_duck_norm > 0.0:
+            sc_duck_str = _fmt_vst_float(max(0.0, min(1.0, float(cable_duck_norm))))
         else:
             sc_duck_str = "0"
         sc_midi_trig = "0"
@@ -461,12 +499,12 @@ def build_deluge_fx_preset_xml(
         "firmwareVersion": fw_ver,
         "earliestCompatibleFirmware": compat_ver,
         "modFXType": mod_fx_type,
-        "lpfMode": lpf_mode,
-        "hpfMode": hpf_mode,
-        "filterRoute": filter_route,
+        "lpfMode": norm_lpf_mode,
+        "hpfMode": norm_hpf_mode,
+        "filterRoute": norm_filter_route,
     }
     if clipping_amount > 0:
-        ge_attrs["clippingAmount"] = str(max(0, min(15, clipping_amount)))
+        ge_attrs["clippingAmount"] = str(max(0, min(15, int(clipping_amount))))
 
     ge_el = ET.SubElement(preset_el, "globalEffectable", ge_attrs)
 
@@ -480,7 +518,7 @@ def build_deluge_fx_preset_xml(
         if attr_name in ("volume", "pan"):
             # Q-FX4: channel owns volume/pan; keep DelugeFX strictly unity & center
             dp_attrs[attr_name] = _fmt_hex32(0)
-        elif attr_name == "reverbAmount" and effective_master:
+        elif attr_name == "reverbAmount" and is_master:
             # Q-FX8: songParams reverbAmount is return gain, not master send
             dp_attrs[attr_name] = _fmt_hex32(_INT32_MIN)
         elif attr_name == "compressorThreshold":
@@ -584,3 +622,71 @@ def build_deluge_fx_preset_xml(
     ET.indent(preset_el, space="  ")
     xml_body = ET.tostring(preset_el, encoding="unicode")
     return f'<?xml version="1.0" encoding="UTF-8"?>\n{xml_body}\n'
+
+
+def build_deluge_fx_preset_xml(
+    output: OutputTrack | None,
+    song: DelugeSong,
+    *,
+    is_master: bool = False,
+    automated_params: set[str] | frozenset[str] = frozenset(),
+) -> str:
+    """Build UTF-8 `<delugeFxPreset version="1">` XML for `DelugeFX` `Comp` chunk state."""
+    effective_master = bool(is_master or output is None)
+    if effective_master:
+        return _build_deluge_fx_preset_xml_from_fields(
+            params=song.song_params,
+            lpf_mode=song.lpf_mode,
+            hpf_mode=song.hpf_mode,
+            filter_route=song.filter_route,
+            mod_fx_raw=song.mod_fx_type,
+            clipping_amount=int(song.clipping_amount),
+            delay_spec=song.delay,
+            sc_spec=None,
+            comp_spec=song.audio_compressor,
+            stutter_spec=song.stutter,
+            song=song,
+            is_master=True,
+            automated_params=automated_params,
+        )
+    assert output is not None
+    return _build_deluge_fx_preset_xml_from_fields(
+        params=merged_output_params(output),
+        lpf_mode=output.lpf_mode,
+        hpf_mode=output.hpf_mode,
+        filter_route=output.filter_route,
+        mod_fx_raw=output.mod_fx_type,
+        clipping_amount=int(output.clipping_amount),
+        delay_spec=output.delay,
+        sc_spec=output.sidechain,
+        comp_spec=output.audio_compressor,
+        stutter_spec=output.stutter,
+        song=song,
+        is_master=False,
+        automated_params=automated_params,
+    )
+
+
+def build_drum_deluge_fx_preset_xml(
+    drum: SampleDrum,
+    song: DelugeSong,
+    *,
+    automated_params: set[str] | frozenset[str] = frozenset(),
+) -> str:
+    """Build UTF-8 `<delugeFxPreset version="1">` XML for a `SampleDrum` row's `DelugeFX`."""
+    return _build_deluge_fx_preset_xml_from_fields(
+        params=merged_drum_params(drum),
+        lpf_mode=drum.lpf_mode,
+        hpf_mode=drum.hpf_mode,
+        filter_route=drum.filter_route,
+        mod_fx_raw=drum.mod_fx_type,
+        clipping_amount=int(drum.clipping_amount),
+        delay_spec=drum.delay,
+        sc_spec=drum.sidechain,
+        comp_spec=drum.audio_compressor,
+        stutter_spec=drum.stutter,
+        song=song,
+        is_master=False,
+        automated_params=automated_params,
+        cable_duck_norm=drum_sidechain_duck_amount(drum),
+    )

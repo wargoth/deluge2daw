@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 import math
 from pathlib import Path
+from typing import TypeVar
 
 from deluge2daw.vstpreset import (
     ASSET_KIND_AUTO,
@@ -31,8 +32,12 @@ from deluge2daw.vstpreset import (
 )
 from deluge2daw.deluge.fx_xml import (
     build_deluge_fx_preset_xml,
+    build_drum_deluge_fx_preset_xml,
+    drum_sidechain_duck_amount,
     has_active_deluge_fx,
+    has_active_drum_deluge_fx,
     has_active_song_deluge_fx,
+    merged_drum_params,
     merged_output_params,
 )
 from deluge2daw.deluge.ir import (
@@ -41,6 +46,7 @@ from deluge2daw.deluge.ir import (
     AudioOutput,
     CvOutput,
     DelugeSong,
+    DrumSource,
     GateDrum,
     InstrumentClip,
     KitOutput,
@@ -80,6 +86,7 @@ from deluge2daw.semantics.ir_plan import (
 )
 from deluge2daw.semantics.vst3_params import (
     Vst3ParamSpec,
+    resolve_drum_vst3_param_baseline_norm,
     resolve_vst3_param_baseline_norm,
     resolve_vst3_param_spec,
     resolve_vst3_spec_by_apvts_id,
@@ -469,14 +476,35 @@ def _arp_configs_differ(a: ArpSpec | None, b: ArpSpec | None) -> bool:
 
 
 def _compute_param_diffs(
-    clip_params: dict[str, ParamCurve],
-    baseline_params: dict[str, ParamCurve],
+    clip_params: Mapping[str, ParamCurve],
+    baseline_params: Mapping[str, ParamCurve],
 ) -> dict[str, int]:
     diffs: dict[str, int] = {}
     for pname, curve in clip_params.items():
         base_curve = baseline_params.get(pname)
         if base_curve is not None and curve.current_value != base_curve.current_value:
             diffs[pname] = curve.current_value
+    return diffs
+
+
+def _compute_drum_param_diffs(
+    row_params: Mapping[str, ParamCurve],
+    baseline_params: Mapping[str, ParamCurve],
+    drum: DrumSource,
+) -> dict[str, int]:
+    """Compute per-drum static param diffs vs `baseline_params`, including absent DelugeFX params."""
+    diffs = _compute_param_diffs(row_params, baseline_params)
+    if isinstance(drum, SampleDrum):
+        for pname, curve in row_params.items():
+            if pname in baseline_params:
+                continue
+            spec = resolve_vst3_param_spec("deluge-fx", pname)
+            if spec is None:
+                continue
+            new_norm = scale_deluge_q31_to_vst3_norm(curve.current_value, spec.scaling)
+            base_norm = resolve_drum_vst3_param_baseline_norm(spec, drum)
+            if abs(new_norm - base_norm) > 1e-6:
+                diffs[pname] = curve.current_value
     return diffs
 
 
@@ -877,6 +905,14 @@ def _build_audio_clip_plan(
     )
 
 
+def _drum_param_sort_key(name: str) -> tuple[int, str]:
+    if name == "volume":
+        return (0, name)
+    if name in ("volumePostFX", "volumePostReverbSend"):
+        return (1, name)
+    return (2, name)
+
+
 def _enrich_note_clip_multi_clip_diffs(
     clip_plan: NoteClipPlan,
     ir_clip: InstrumentClip,
@@ -885,6 +921,7 @@ def _enrich_note_clip_multi_clip_diffs(
     notices: list[ConversionNotice],
     *,
     plugin_kind: str | None = None,
+    drum_has_deluge_fx: Mapping[tuple[int, int], bool] | None = None,
 ) -> NoteClipPlan:
     """Detect static parameter, arpeggiator, and per-drum parameter differences vs the output's active clip."""
     if is_active_clip:
@@ -930,27 +967,109 @@ def _enrich_note_clip_multi_clip_diffs(
             if row.drum_index is None or row.drum_index not in drums_by_idx:
                 continue
             drum_src = drums_by_idx[row.drum_index]
-            d_diffs = _compute_param_diffs(row.sound_params, drum_src.active_params)
+            d_diffs = _compute_drum_param_diffs(
+                row.sound_params, merged_drum_params(drum_src), drum_src
+            )
             if d_diffs:
                 drum_param_diffs[row.drum_index] = d_diffs
-                for pname, pval in sorted(d_diffs.items()):
-                    envelopes.append(
-                        EnvelopePlan(
-                            param_name=pname,
-                            target_kind="drum_param",
-                            unit="normalized",
-                            points=(
-                                EnvelopePointPlan(
-                                    time_beats=0.0,
-                                    value=(pval / float(1 << 31) + 1.0) * 0.5,
-                                    raw_value=pval,
-                                    is_interpolated=False,
+                has_fx = bool(
+                    drum_has_deluge_fx is not None
+                    and drum_has_deluge_fx.get((output.output_index, row.drum_index), False)
+                )
+                seen_drum_param_keys: set[str] = set()
+                seen_drum_vst3_keys: set[str] = set()
+
+                for pname, pval in sorted(d_diffs.items(), key=lambda item: _drum_param_sort_key(item[0])):
+                    if isinstance(drum_src, SampleDrum) and pname in (
+                        "volume",
+                        "volumePostFX",
+                        "volumePostReverbSend",
+                        "pan",
+                    ):
+                        mapped_diff = scale_deluge_param_value(pname, pval)
+                        if mapped_diff is None:
+                            continue
+                        canon_name, _, diff_unit, diff_val = mapped_diff
+                        if canon_name in seen_drum_param_keys:
+                            continue
+                        seen_drum_param_keys.add(canon_name)
+                        envelopes.append(
+                            EnvelopePlan(
+                                param_name=canon_name,
+                                target_kind="drum_param",
+                                unit=diff_unit,
+                                points=(
+                                    EnvelopePointPlan(
+                                        time_beats=0.0,
+                                        value=diff_val,
+                                        raw_value=pval,
+                                        is_interpolated=False,
+                                    ),
                                 ),
-                            ),
-                            is_static_override=True,
-                            drum_index=row.drum_index,
+                                is_static_override=True,
+                                drum_index=row.drum_index,
+                            )
                         )
-                    )
+                    elif isinstance(drum_src, SampleDrum) and has_fx:
+                        spec = resolve_vst3_param_spec("deluge-fx", pname)
+                        if spec is not None:
+                            vkey = f"vst3:{spec.apvts_id}"
+                            if vkey in seen_drum_vst3_keys:
+                                continue
+                            seen_drum_vst3_keys.add(vkey)
+                            envelopes.append(
+                                EnvelopePlan(
+                                    param_name=vkey,
+                                    target_kind="drum_vst3_param",
+                                    unit="normalized",
+                                    points=(
+                                        EnvelopePointPlan(
+                                            time_beats=0.0,
+                                            value=scale_deluge_q31_to_vst3_norm(pval, spec.scaling),
+                                            raw_value=pval,
+                                            is_interpolated=False,
+                                        ),
+                                    ),
+                                    is_static_override=True,
+                                    drum_index=row.drum_index,
+                                )
+                            )
+                        else:
+                            envelopes.append(
+                                EnvelopePlan(
+                                    param_name=pname,
+                                    target_kind="drum_unmapped_param",
+                                    unit="normalized",
+                                    points=(
+                                        EnvelopePointPlan(
+                                            time_beats=0.0,
+                                            value=(pval / float(1 << 31) + 1.0) * 0.5,
+                                            raw_value=pval,
+                                            is_interpolated=False,
+                                        ),
+                                    ),
+                                    is_static_override=True,
+                                    drum_index=row.drum_index,
+                                )
+                            )
+                    else:
+                        envelopes.append(
+                            EnvelopePlan(
+                                param_name=pname,
+                                target_kind="drum_param",
+                                unit="normalized",
+                                points=(
+                                    EnvelopePointPlan(
+                                        time_beats=0.0,
+                                        value=(pval / float(1 << 31) + 1.0) * 0.5,
+                                        raw_value=pval,
+                                        is_interpolated=False,
+                                    ),
+                                ),
+                                is_static_override=True,
+                                drum_index=row.drum_index,
+                            )
+                        )
                 notices.append(
                     ConversionNotice(
                         code="MULTI_CLIP_DRUM_PARAM_DIFF",
@@ -1003,21 +1122,14 @@ def _build_kit_drum_plans(
             continue
         active_row = row_by_drum.get(drum.drum_index)
         muted = active_row.muted if active_row is not None else False
+        merged_drum = merged_drum_params(drum)
         row_params = (
-            active_row.sound_params
+            {**merged_drum, **active_row.sound_params}
             if (active_row is not None and active_row.sound_params)
-            else drum.active_params
+            else merged_drum
         )
-        vol_curve = (
-            row_params.get("volume")
-            or drum.active_params.get("volume")
-            or drum.default_params.get("volume")
-        )
-        pan_curve = (
-            row_params.get("pan")
-            or drum.active_params.get("pan")
-            or drum.default_params.get("pan")
-        )
+        vol_curve = _find_active_param_curve(row_params, "volume")
+        pan_curve = row_params.get("pan")
         vol_lin = deluge_volume_to_linear(vol_curve.current_value) if vol_curve is not None else 0.8
         pan_norm = deluge_pan_to_norm(pan_curve.current_value) if pan_curve is not None else 0.0
         raw_active = {k: v.current_value for k, v in row_params.items()}
@@ -1183,13 +1295,199 @@ def _track_clips_use_mpe(clips: Sequence[NoteClipPlan | AudioClipPlan]) -> bool:
     return False
 
 
+def _collect_raw_drum_auto_or_diff_params(
+    kit: KitOutput,
+    all_ir_clips: Sequence[SessionClip],
+) -> dict[int, set[str]]:
+    """Collect automated or multi-clip diffed raw param names per `SampleDrum` index in `kit`."""
+    raw_by_drum: dict[int, set[str]] = {}
+    sample_drums_by_idx: dict[int, SampleDrum] = {
+        d.drum_index: d for d in kit.drums if isinstance(d, SampleDrum)
+    }
+    baselines: dict[int, dict[str, ParamCurve]] = {}
+    for didx, drum in sample_drums_by_idx.items():
+        merged = merged_drum_params(drum)
+        baselines[didx] = merged
+        raw_by_drum[didx] = {pname for pname, curve in merged.items() if curve.is_automated}
+
+    for ir_clip in all_ir_clips:
+        if ir_clip.output_index != kit.output_index or not isinstance(ir_clip, InstrumentClip):
+            continue
+        for row in ir_clip.note_rows:
+            if row.drum_index is None or row.drum_index not in sample_drums_by_idx:
+                continue
+            drum = sample_drums_by_idx[row.drum_index]
+            names = raw_by_drum[row.drum_index]
+            for pname, curve in row.sound_params.items():
+                if curve.is_automated:
+                    names.add(pname)
+            diffs = _compute_drum_param_diffs(row.sound_params, baselines[row.drum_index], drum)
+            names.update(diffs.keys())
+    return raw_by_drum
+
+
+def _build_kit_drum_clip_envelopes(
+    ir_clip: InstrumentClip,
+    kit: KitOutput,
+    ppq: int,
+    *,
+    drum_has_deluge_fx: Mapping[tuple[int, int], bool],
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
+) -> tuple[list[EnvelopePlan], dict[int, float]]:
+    """Build clip-level per-drum envelopes (`drum_param`, `drum_vst3_param`, `drum_unmapped_param`) and row loop lengths."""
+    drum_envs: list[EnvelopePlan] = []
+    drum_loop_lens: dict[int, float] = {}
+    sample_drums = {d.drum_index for d in kit.drums if isinstance(d, SampleDrum)}
+
+    for row in ir_clip.note_rows:
+        if row.drum_index is None or row.drum_index not in sample_drums:
+            continue
+        if row.length_ticks is not None:
+            drum_loop_lens[row.drum_index] = ticks_to_beats(row.length_ticks, ppq)
+        if not row.sound_params:
+            continue
+
+        has_fx = drum_has_deluge_fx.get((kit.output_index, row.drum_index), False)
+        seen_targets: set[str] = set()
+        for pname, curve in sorted(row.sound_params.items(), key=lambda item: _drum_param_sort_key(item[0])):
+            if not curve.is_automated:
+                continue
+            out_flags = shift_incoming_to_outgoing_flags(
+                [pt.is_interpolated for pt in curve.points]
+            )
+            if pname in ("volume", "volumePostFX", "volumePostReverbSend", "pan"):
+                mapped = scale_deluge_param_value(pname, curve.current_value)
+                if mapped is None:
+                    continue
+                canon_name, _, unit, _ = mapped
+                if canon_name in seen_targets:
+                    continue
+                seen_targets.add(canon_name)
+                raw_pts = tuple(
+                    EnvelopePointPlan(
+                        time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                        value=pt_mapped[3]
+                        if (pt_mapped := scale_deluge_param_value(pname, pt.value)) is not None
+                        else 0.0,
+                        raw_value=pt.value,
+                        is_interpolated=out_interp,
+                    )
+                    for pt, out_interp in zip(curve.points, out_flags)
+                )
+                pts = simplify_envelope_points(
+                    raw_pts,
+                    unit=unit,
+                    value_scale=native_param_value_scale(canon_name, unit),
+                    eps=simplify_eps,
+                )
+                drum_envs.append(
+                    EnvelopePlan(
+                        param_name=canon_name,
+                        target_kind="drum_param",
+                        unit=unit,
+                        points=pts,
+                        drum_index=row.drum_index,
+                    )
+                )
+                continue
+
+            if not has_fx:
+                continue
+
+            spec = resolve_vst3_param_spec("deluge-fx", pname)
+            if spec is not None:
+                vkey = f"vst3:{spec.apvts_id}"
+                if vkey in seen_targets:
+                    continue
+                seen_targets.add(vkey)
+                raw_pts = tuple(
+                    EnvelopePointPlan(
+                        time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                        value=scale_deluge_q31_to_vst3_norm(pt.value, spec.scaling),
+                        raw_value=pt.value,
+                        is_interpolated=out_interp,
+                    )
+                    for pt, out_interp in zip(curve.points, out_flags)
+                )
+                pts = simplify_envelope_points(
+                    raw_pts,
+                    unit="normalized",
+                    eps=simplify_eps,
+                )
+                drum_envs.append(
+                    EnvelopePlan(
+                        param_name=vkey,
+                        target_kind="drum_vst3_param",
+                        unit="normalized",
+                        points=pts,
+                        drum_index=row.drum_index,
+                    )
+                )
+            else:
+                pts = tuple(
+                    EnvelopePointPlan(
+                        time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                        value=(pt.value / float(1 << 31) + 1.0) * 0.5,
+                        raw_value=pt.value,
+                        is_interpolated=out_interp,
+                    )
+                    for pt, out_interp in zip(curve.points, out_flags)
+                )
+                drum_envs.append(
+                    EnvelopePlan(
+                        param_name=pname,
+                        target_kind="drum_unmapped_param",
+                        unit="normalized",
+                        points=pts,
+                        drum_index=row.drum_index,
+                    )
+                )
+    return drum_envs, drum_loop_lens
+
+
+def _strip_kit_drum_unmapped_envelopes(
+    clip_plan: NoteClipPlan,
+    parent_track_id: str,
+    notices: list[ConversionNotice],
+    reported_keys: set[tuple[str, str]],
+) -> NoteClipPlan:
+    """Strip `drum_unmapped_param` envelopes from `clip_plan` and emit deduplicated `DELUGE_FX_AUTOMATION_UNMAPPED`."""
+    kept: list[EnvelopePlan] = []
+    changed = False
+    for env in clip_plan.envelopes:
+        if env.target_kind == "drum_unmapped_param":
+            changed = True
+            drum_key = f"{parent_track_id}_d{env.drum_index}"
+            key = (drum_key, env.param_name)
+            if env.points and key not in reported_keys:
+                reported_keys.add(key)
+                notices.append(
+                    ConversionNotice(
+                        code="DELUGE_FX_AUTOMATION_UNMAPPED",
+                        message=(
+                            f"Clip {clip_plan.name!r} on {DELUGE_FX_NAME} track {drum_key} has "
+                            f"{'static diff' if env.is_static_override else 'automated'} parameter "
+                            f"{env.param_name!r} ({len(env.points)} points) not bound to VST3 automation"
+                        ),
+                        level="notice",
+                        context=f"{drum_key}:{clip_plan.name}:{env.param_name}",
+                    )
+                )
+            continue
+        kept.append(env)
+    return replace(clip_plan, envelopes=tuple(kept)) if changed else clip_plan
+
+
+_ClipPlanT = TypeVar("_ClipPlanT", NoteClipPlan, AudioClipPlan)
+
+
 def _strip_vst_unbound_clip_envelopes(
-    clip_plan: NoteClipPlan | AudioClipPlan,
+    clip_plan: _ClipPlanT,
     track_id: str,
     plugin_kind: str,
     notices: list[ConversionNotice],
     reported_keys: set[tuple[str, str]],
-) -> NoteClipPlan | AudioClipPlan:
+) -> _ClipPlanT:
     """Strip unmappable parameter envelopes from a DelugeSynth or DelugeFX clip and emit notice once."""
     is_fx = plugin_kind == "deluge-fx"
     notice_code = "DELUGE_FX_AUTOMATION_UNMAPPED" if is_fx else "DELUGE_VST_AUTOMATION_UNMAPPED"
@@ -1489,6 +1787,7 @@ def _stitch_arrangement_envelope_points(
     baseline_raw: int,
     out_points_fn: Callable[[], Sequence[EnvelopePointPlan] | None] | None,
     simplify_eps: float,
+    drum_index: int | None = None,
 ) -> list[EnvelopePointPlan]:
     """Stitch track-level arrangement envelope points across instances, or fall back when no arrangement exists."""
 
@@ -1497,6 +1796,7 @@ def _stitch_arrangement_envelope_points(
             e
             for e in clip.envelopes
             if not e.is_static_override
+            and e.drum_index == drum_index
             and e.param_name == param_name
             and e.target_kind in target_kinds
             and len(e.points) > 0
@@ -1507,6 +1807,7 @@ def _stitch_arrangement_envelope_points(
             e
             for e in clip.envelopes
             if e.is_static_override
+            and e.drum_index == drum_index
             and e.target_kind == diff_target_kind
             and e.param_name == param_name
             and e.points
@@ -1528,11 +1829,16 @@ def _stitch_arrangement_envelope_points(
                     continue
                 clip_auto_envs = _clip_auto_envs(inst.clip)
                 if clip_auto_envs:
-                    clip_loop_len = (
-                        inst.clip.base_length_beats
-                        if isinstance(inst.clip, NoteClipPlan)
-                        else inst.clip.length_beats
-                    )
+                    if isinstance(inst.clip, NoteClipPlan):
+                        clip_loop_len = (
+                            inst.clip.drum_loop_length_beats.get(
+                                drum_index, inst.clip.base_length_beats
+                            )
+                            if drum_index is not None
+                            else inst.clip.base_length_beats
+                        )
+                    else:
+                        clip_loop_len = inst.clip.length_beats
                     pts.extend(
                         tile_clip_envelope_for_instance(
                             clip_auto_envs[0].points,
@@ -1804,6 +2110,199 @@ def _build_track_arrangement_envelopes(
     return tuple(track_envelopes)
 
 
+def _build_kit_drum_child_envelopes(
+    track: TrackPlan,
+    drum_ir: SampleDrum,
+    drum_plan: KitDrumPlan,
+    drum_track_id: str,
+    arrangement_instances: tuple[ArrangerClipPlan, ...],
+    ppq: int,
+    *,
+    has_fx: bool,
+    notices: list[ConversionNotice] | None = None,
+    reported_unmapped_keys: set[tuple[str, str]] | None = None,
+    simplify_eps: float = DEFAULT_AUTOMATION_SIMPLIFY_EPS,
+) -> tuple[EnvelopePlan, ...]:
+    """Build arrangement/track-level `EnvelopePlan`s for a `SampleDrum` child track (`t{i}_d{k}`)."""
+    all_clips = (*track.session_clips, *track.arrangement_only_clips)
+    child_envelopes: list[EnvelopePlan] = []
+    merged_drum = merged_drum_params(drum_ir)
+    drum_idx = drum_ir.drum_index
+
+    # 1. Channel mixer volume & pan
+    for canon_name, unit, baseline_val in (
+        ("volume", "linear", drum_plan.volume_linear),
+        (
+            "pan",
+            "normalized",
+            max(0.0, min(1.0, (drum_plan.pan_norm + 1.0) * 0.5)),
+        ),
+    ):
+        out_curve = _find_active_param_curve(merged_drum, canon_name)
+        has_out_auto = out_curve is not None and out_curve.is_automated
+        baseline_raw = out_curve.current_value if out_curve is not None else 0
+
+        def _build_drum_native_out_pts(
+            _canon_name: str = canon_name,
+            _out_curve: ParamCurve | None = out_curve,
+            _has_out_auto: bool = has_out_auto,
+        ) -> list[EnvelopePointPlan] | None:
+            if not _has_out_auto or _out_curve is None:
+                return None
+            out_flags = shift_incoming_to_outgoing_flags(
+                [pt.is_interpolated for pt in _out_curve.points]
+            )
+            pts_list: list[EnvelopePointPlan] = []
+            for pt, out_interp in zip(_out_curve.points, out_flags):
+                scaled_pt = scale_deluge_param_value(_canon_name, pt.value)
+                if scaled_pt is not None:
+                    pts_list.append(
+                        EnvelopePointPlan(
+                            time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                            value=scaled_pt[3],
+                            raw_value=pt.value,
+                            is_interpolated=out_interp,
+                        )
+                    )
+            return pts_list
+
+        pts = _stitch_arrangement_envelope_points(
+            param_name=canon_name,
+            target_kinds=("drum_param",),
+            diff_target_kind="drum_param",
+            unit=unit,
+            value_scale=native_param_value_scale(canon_name, unit),
+            all_clips=all_clips,
+            arrangement_instances=arrangement_instances,
+            baseline_val=baseline_val,
+            baseline_raw=baseline_raw,
+            out_points_fn=_build_drum_native_out_pts if (has_out_auto and not all_clips) else None,
+            simplify_eps=simplify_eps,
+            drum_index=drum_idx,
+        )
+        if pts:
+            child_envelopes.append(
+                EnvelopePlan(
+                    param_name=canon_name,
+                    target_kind="param",
+                    unit=unit,
+                    points=tuple(pts),
+                )
+            )
+
+    # 2. Row DelugeFX VST3 parameter envelopes
+    if has_fx:
+        vst_keys: set[str] = set()
+        for c in all_clips:
+            for e in c.envelopes:
+                if (
+                    e.drum_index == drum_idx
+                    and e.target_kind == "drum_vst3_param"
+                    and e.points
+                ):
+                    vst_keys.add(e.param_name)
+        for inst in arrangement_instances:
+            if inst.clip is not None:
+                for e in inst.clip.envelopes:
+                    if (
+                        e.drum_index == drum_idx
+                        and e.target_kind == "drum_vst3_param"
+                        and e.points
+                    ):
+                        vst_keys.add(e.param_name)
+
+        out_curves_by_vkey: dict[str, tuple[str, ParamCurve]] = {}
+        for pname, curve in merged_drum.items():
+            if not curve.is_automated:
+                continue
+            if pname in ("volume", "volumePostFX", "volumePostReverbSend", "pan"):
+                continue
+            spec = resolve_vst3_param_spec("deluge-fx", pname)
+            if spec is not None:
+                vkey = f"vst3:{spec.apvts_id}"
+                vst_keys.add(vkey)
+                out_curves_by_vkey.setdefault(vkey, (pname, curve))
+            elif notices is not None and not all_clips:
+                key = (drum_track_id, pname)
+                if reported_unmapped_keys is None or key not in reported_unmapped_keys:
+                    if reported_unmapped_keys is not None:
+                        reported_unmapped_keys.add(key)
+                    notices.append(
+                        ConversionNotice(
+                            code="DELUGE_FX_AUTOMATION_UNMAPPED",
+                            message=(
+                                f"Drum {drum_ir.name!r} ({drum_track_id}) has automated parameter "
+                                f"{pname!r} ({len(curve.points)} points) not bound to VST3 automation"
+                            ),
+                            level="notice",
+                            context=f"{drum_track_id}:{pname}",
+                        )
+                    )
+
+        for vkey in sorted(vst_keys):
+            apvts_id = vkey.removeprefix("vst3:")
+            spec = resolve_vst3_spec_by_apvts_id("deluge-fx", apvts_id)
+            if spec is None:
+                continue
+
+            out_entry = out_curves_by_vkey.get(vkey)
+            baseline_val = resolve_drum_vst3_param_baseline_norm(spec, drum_ir)
+            baseline_raw = 0
+            for alias in spec.deluge_aliases:
+                bc = merged_drum.get(alias)
+                if bc is not None:
+                    baseline_raw = bc.current_value
+                    break
+
+            def _build_drum_vst_out_pts(
+                _out_entry: tuple[str, ParamCurve] | None = out_entry,
+                _spec: Vst3ParamSpec = spec,
+            ) -> list[EnvelopePointPlan] | None:
+                if _out_entry is None:
+                    return None
+                _, _out_curve = _out_entry
+                out_flags = shift_incoming_to_outgoing_flags(
+                    [pt.is_interpolated for pt in _out_curve.points]
+                )
+                return [
+                    EnvelopePointPlan(
+                        time_beats=ticks_to_beats(pt.pos_ticks, ppq),
+                        value=scale_deluge_q31_to_vst3_norm(pt.value, _spec.scaling),
+                        raw_value=pt.value,
+                        is_interpolated=out_interp,
+                    )
+                    for pt, out_interp in zip(_out_curve.points, out_flags)
+                ]
+
+            pts = _stitch_arrangement_envelope_points(
+                param_name=vkey,
+                target_kinds=("drum_vst3_param",),
+                diff_target_kind="drum_vst3_param",
+                unit="normalized",
+                value_scale=1.0,
+                all_clips=all_clips,
+                arrangement_instances=arrangement_instances,
+                baseline_val=baseline_val,
+                baseline_raw=baseline_raw,
+                out_points_fn=_build_drum_vst_out_pts
+                if (out_entry is not None and not all_clips)
+                else None,
+                simplify_eps=simplify_eps,
+                drum_index=drum_idx,
+            )
+            if pts:
+                child_envelopes.append(
+                    EnvelopePlan(
+                        param_name=vkey,
+                        target_kind="vst3_param",
+                        unit="normalized",
+                        points=tuple(pts),
+                    )
+                )
+
+    return tuple(child_envelopes)
+
+
 def _build_kit_child_track_plans(
     parent_track_id: str,
     parent_name: str,
@@ -1816,6 +2315,9 @@ def _build_kit_child_track_plans(
     session_clips: tuple[NoteClipPlan | AudioClipPlan, ...],
     arrangement_only_clips: tuple[NoteClipPlan | AudioClipPlan, ...],
     arrangement_instances: tuple[ArrangerClipPlan, ...],
+    *,
+    child_devices_by_id: Mapping[str, tuple[DevicePlan, ...]] | None = None,
+    child_envelopes_by_id: Mapping[str, tuple[EnvelopePlan, ...]] | None = None,
 ) -> tuple[TrackPlan, ...]:
     """Build hybrid child `TrackPlan`s (`group-audio` sample drum tracks + `group-notes` MIDI track) for a Kit."""
     norm_mode = (kit_mode or "both").strip().lower()
@@ -1825,9 +2327,10 @@ def _build_kit_child_track_plans(
         for drum in kit_drums:
             if drum.drum_type != "sample":
                 continue
+            child_id = f"{parent_track_id}_d{drum.drum_index}"
             children.append(
                 TrackPlan(
-                    track_id=f"{parent_track_id}_d{drum.drum_index}",
+                    track_id=child_id,
                     output_index=output_index,
                     name=drum.name or f"Drum {drum.drum_index}",
                     track_type="kit_drum_audio",
@@ -1839,6 +2342,16 @@ def _build_kit_child_track_plans(
                     volume_linear=drum.volume_linear,
                     pan_norm=drum.pan_norm,
                     kit_drums=(drum,),
+                    devices=(
+                        child_devices_by_id.get(child_id, ())
+                        if child_devices_by_id is not None
+                        else ()
+                    ),
+                    envelopes=(
+                        child_envelopes_by_id.get(child_id, ())
+                        if child_envelopes_by_id is not None
+                        else ()
+                    ),
                 )
             )
 
@@ -1963,6 +2476,8 @@ def build_song_plan(
     # Two-phase pre-pass BEFORE _process_clip_pool: resolve raw auto/diff params & plugin_kind per output
     raw_auto_or_diff_by_out: dict[int, set[str]] = {}
     track_plugin_kind: dict[int, str | None] = {}
+    raw_drum_auto_or_diff: dict[tuple[int, int], set[str]] = {}
+    drum_has_deluge_fx: dict[tuple[int, int], bool] = {}
     for out in song.outputs:
         raw_params = _collect_raw_auto_or_diff_params(out, all_ir_clips)
         raw_auto_or_diff_by_out[out.output_index] = raw_params
@@ -1976,6 +2491,19 @@ def build_song_plan(
             track_plugin_kind[out.output_index] = "deluge-fx"
         else:
             track_plugin_kind[out.output_index] = None
+
+        if isinstance(out, KitOutput):
+            per_drum_raw = _collect_raw_drum_auto_or_diff_params(out, all_ir_clips)
+            for drum in out.drums:
+                if isinstance(drum, SampleDrum):
+                    d_raw = per_drum_raw.get(drum.drum_index, set())
+                    d_key = (out.output_index, drum.drum_index)
+                    raw_drum_auto_or_diff[d_key] = d_raw
+                    drum_has_deluge_fx[d_key] = (
+                        eff_fx_plugin == "deluge-fx"
+                        and eff_kit_mode in ("both", "group-audio")
+                        and has_active_drum_deluge_fx(drum, d_raw)
+                    )
 
     # Unroll and enrich all session clips and arrangement-only clips
     session_clips_by_idx: dict[int, NoteClipPlan | AudioClipPlan] = {}
@@ -2104,6 +2632,24 @@ def build_song_plan(
                     envelopes=tuple([*expr_envs, *vst_param_envs]),
                 )
 
+            # Build per-drum row envelopes AFTER parent VST3 re-bind so parent re-bind never wipes row curves
+            if is_kit and isinstance(out, KitOutput):
+                drum_envs, drum_loop_lens = _build_kit_drum_clip_envelopes(
+                    ir_clip,
+                    out,
+                    song.ppq,
+                    drum_has_deluge_fx=drum_has_deluge_fx,
+                    simplify_eps=active_policy.automation_simplify_eps,
+                )
+                if drum_envs or drum_loop_lens:
+                    merged_loop_lens = dict(nclip_plan.drum_loop_length_beats)
+                    merged_loop_lens.update(drum_loop_lens)
+                    nclip_plan = replace(
+                        nclip_plan,
+                        envelopes=tuple([*nclip_plan.envelopes, *drum_envs]),
+                        drum_loop_length_beats=merged_loop_lens,
+                    )
+
             # Detect multi-clip static param, arp, and per-drum param differences
             nclip_plan = _enrich_note_clip_multi_clip_diffs(
                 clip_plan=nclip_plan,
@@ -2112,6 +2658,7 @@ def build_song_plan(
                 is_active_clip=is_active,
                 notices=notices,
                 plugin_kind=plugin_kind,
+                drum_has_deluge_fx=drum_has_deluge_fx,
             )
             if plugin_kind in ("deluge-synth", "deluge-fx"):
                 nclip_plan = _strip_vst_unbound_clip_envelopes(
@@ -2127,6 +2674,13 @@ def build_song_plan(
                     track_id,
                     nclip_plan.envelopes,
                     notices,
+                )
+            if is_kit:
+                nclip_plan = _strip_kit_drum_unmapped_envelopes(
+                    nclip_plan,
+                    track_id,
+                    notices,
+                    reported_vst_unmapped,
                 )
 
             target_by_idx[ir_clip.clip_index] = nclip_plan
@@ -2653,6 +3207,122 @@ def build_song_plan(
                     )
 
         if t.track_type == "kit":
+            child_devices_by_id: dict[str, tuple[DevicePlan, ...]] = {}
+            child_envelopes_by_id: dict[str, tuple[EnvelopePlan, ...]] = {}
+            if isinstance(out, KitOutput) and eff_kit_mode in ("both", "group-audio"):
+                drum_ir_by_idx = {d.drum_index: d for d in out.drums}
+                for drum_plan in t.kit_drums:
+                    if drum_plan.drum_type != "sample":
+                        continue
+                    drum_ir = drum_ir_by_idx.get(drum_plan.drum_index)
+                    if not isinstance(drum_ir, SampleDrum):
+                        continue
+                    drum_track_id = f"{t.track_id}_d{drum_plan.drum_index}"
+                    d_key = (out.output_index, drum_plan.drum_index)
+                    has_fx = drum_has_deluge_fx.get(d_key, False)
+                    child_envs = _build_kit_drum_child_envelopes(
+                        track=t,
+                        drum_ir=drum_ir,
+                        drum_plan=drum_plan,
+                        drum_track_id=drum_track_id,
+                        arrangement_instances=t_insts,
+                        ppq=song.ppq,
+                        has_fx=has_fx,
+                        notices=notices,
+                        reported_unmapped_keys=reported_vst_unmapped,
+                        simplify_eps=active_policy.automation_simplify_eps,
+                    )
+                    if child_envs:
+                        child_envelopes_by_id[drum_track_id] = child_envs
+
+                    if has_fx:
+                        if drum_sidechain_duck_amount(drum_ir) > 0.0:
+                            notices.append(
+                                ConversionNotice(
+                                    code="SIDECHAIN_ROUTING_UNSUPPORTED",
+                                    message=(
+                                        f"Kit {out.name!r} drum[{drum_ir.drum_index}] ({drum_ir.name!r}) "
+                                        f"uses Deluge sidechain/ducking; DAWproject 1.0 has no sidechain "
+                                        f"routing target for {DELUGE_FX_NAME}"
+                                    ),
+                                    level="notice",
+                                    context=drum_track_id,
+                                )
+                            )
+                        d_raw_auto = raw_drum_auto_or_diff.get(d_key, set())
+                        d_fx_xml = build_drum_deluge_fx_preset_xml(
+                            drum_ir,
+                            song,
+                            automated_params=d_raw_auto,
+                        )
+                        d_fx_bytes = build_vstpreset_bytes(
+                            DELUGE_FX_COMPONENT_CID,
+                            d_fx_xml.encode("utf-8"),
+                        )
+                        d_fx_device_id = f"{drum_track_id}_fx"
+                        d_fx_archive_path = f"plugins/{d_fx_device_id}.vstpreset"
+                        plugin_states.append(
+                            PluginStateAssetPlan(
+                                device_id=d_fx_device_id,
+                                track_id=drum_track_id,
+                                archive_path=d_fx_archive_path,
+                                class_id=DELUGE_FX_COMPONENT_CID,
+                                state_xml=d_fx_xml,
+                                preset_bytes=d_fx_bytes,
+                            )
+                        )
+                        d_used_vkeys = sorted(
+                            {
+                                e.param_name
+                                for e in child_envs
+                                if e.target_kind == "vst3_param" and e.points
+                            }
+                        )
+                        d_vst_params: list[Vst3ParameterPlan] = []
+                        for vkey in d_used_vkeys:
+                            apvts_id = vkey.removeprefix("vst3:")
+                            spec = resolve_vst3_spec_by_apvts_id("deluge-fx", apvts_id)
+                            if spec is None:
+                                continue
+                            d_vst_params.append(
+                                Vst3ParameterPlan(
+                                    param_key=vkey,
+                                    apvts_id=spec.apvts_id,
+                                    vst3_param_id=spec.vst3_param_id,
+                                    name=spec.display_name,
+                                    value=resolve_drum_vst3_param_baseline_norm(spec, drum_ir),
+                                )
+                            )
+                        d_display = drum_plan.name or f"Drum {drum_plan.drum_index}"
+                        child_devices_by_id[drum_track_id] = (
+                            DevicePlan(
+                                device_id=d_fx_device_id,
+                                device_type="vst3",
+                                device_name=DELUGE_FX_NAME,
+                                device_role="audioFX",
+                                enabled=True,
+                                params={
+                                    "device_id": DELUGE_FX_COMPONENT_CID,
+                                    "device_vendor": DELUGE_FX_VENDOR,
+                                    "plugin_version": DELUGE_FX_VERSION,
+                                    "state_path": d_fx_archive_path,
+                                    "display_name": f"{d_display} FX",
+                                },
+                                vst3_parameters=tuple(d_vst_params),
+                            ),
+                        )
+                        notices.append(
+                            ConversionNotice(
+                                code="DELUGE_FX_MAPPED",
+                                message=(
+                                    f"Kit {out.name!r} drum[{drum_ir.drum_index}] ({d_display!r}) "
+                                    f"FX mapped to {DELUGE_FX_NAME} VST3 ({d_fx_archive_path})"
+                                ),
+                                level="notice",
+                                context=drum_track_id,
+                            )
+                        )
+
             children = _build_kit_child_track_plans(
                 parent_track_id=t.track_id,
                 parent_name=t.name,
@@ -2665,6 +3335,8 @@ def build_song_plan(
                 session_clips=t.session_clips,
                 arrangement_only_clips=t.arrangement_only_clips,
                 arrangement_instances=t_insts,
+                child_devices_by_id=child_devices_by_id,
+                child_envelopes_by_id=child_envelopes_by_id,
             )
         else:
             children = ()

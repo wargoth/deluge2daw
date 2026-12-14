@@ -641,6 +641,19 @@ def _parse_drum_source(elem: ET.Element, drum_index: int) -> DrumSource:
     lpf_mode = get_tag_or_attr(elem, "lpfMode", "24dB") or "24dB"
     hpf_mode = get_tag_or_attr(elem, "hpfMode", "HPLadder") or "HPLadder"
     mod_fx_type = get_tag_or_attr(elem, "modFXType", "none") or "none"
+    filter_route = get_tag_or_attr(elem, "filterRoute", "H2L") or "H2L"
+    clipping_amount = get_int(elem, "clippingAmount", 0)
+    delay = _parse_delay(elem.find("delay"))
+    sidechain = _parse_sidechain(_find_first(elem, "sidechain", "compressor"))
+    audio_comp = _parse_compressor(elem.find("audioCompressor"))
+    if audio_comp is None:
+        comp_elem = elem.find("compressor")
+        if comp_elem is not None and (
+            get_tag_or_attr(comp_elem, "thresh", aliases=("threshold",)) is not None
+            or get_tag_or_attr(comp_elem, "ratio") is not None
+        ):
+            audio_comp = _parse_compressor(comp_elem)
+    stutter = _parse_stutter(elem.find("stutter"))
     sidechain_send = get_int(elem, "sideChainSend", 0, aliases=("sidechainSend",))
     transpose = get_int(elem, "transpose", 0)
     cents = get_int(elem, "cents", 0)
@@ -688,6 +701,12 @@ def _parse_drum_source(elem: ET.Element, drum_index: int) -> DrumSource:
             lpf_mode=lpf_mode,
             hpf_mode=hpf_mode,
             mod_fx_type=mod_fx_type,
+            filter_route=filter_route,
+            clipping_amount=clipping_amount,
+            delay=delay,
+            sidechain=sidechain,
+            audio_compressor=audio_comp,
+            stutter=stutter,
         )
 
     return SynthDrum(
@@ -712,6 +731,12 @@ def _parse_drum_source(elem: ET.Element, drum_index: int) -> DrumSource:
         lpf_mode=lpf_mode,
         hpf_mode=hpf_mode,
         mod_fx_type=mod_fx_type,
+        filter_route=filter_route,
+        clipping_amount=clipping_amount,
+        delay=delay,
+        sidechain=sidechain,
+        audio_compressor=audio_comp,
+        stutter=stutter,
     )
 
 

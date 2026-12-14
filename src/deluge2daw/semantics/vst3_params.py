@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-from deluge2daw.deluge.fx_xml import merged_output_params
+from deluge2daw.deluge.fx_xml import (
+    drum_sidechain_duck_amount,
+    merged_drum_params,
+    merged_output_params,
+)
 from deluge2daw.deluge.hex_unpack import hex_to_int32
-from deluge2daw.deluge.ir import OutputTrack
+from deluge2daw.deluge.ir import (
+    CompressorSpec,
+    OutputTrack,
+    ParamCurve,
+    SampleDrum,
+    SidechainSpec,
+)
 from deluge2daw.deluge.sound_xml import (
     _DEFAULT_ENVELOPE1,
     _DEFAULT_LPF_FREQUENCY,
@@ -221,13 +232,14 @@ def resolve_vst3_spec_by_apvts_id(plugin_kind: str, apvts_id: str) -> Vst3ParamS
     return None
 
 
-def resolve_vst3_param_baseline_norm(
-    plugin_kind: str,
+def _resolve_fx_baseline_norm(
     spec: Vst3ParamSpec,
-    output: OutputTrack,
+    merged: Mapping[str, ParamCurve],
+    audio_compressor: CompressorSpec | None,
+    sidechain: SidechainSpec | None,
+    *,
+    cable_duck_norm: float = 0.0,
 ) -> float:
-    """Compute exact `.vstpreset` baseline normalized `[0.0, 1.0]` value for `spec` on `output`."""
-    merged = merged_output_params(output)
     raw_val: int | None = None
     for alias in spec.deluge_aliases:
         curve = merged.get(alias)
@@ -235,30 +247,58 @@ def resolve_vst3_param_baseline_norm(
             raw_val = int(curve.current_value)
             break
 
-    if plugin_kind == "deluge-fx":
-        if spec.apvts_id == "comp_thresh":
-            spec_thresh = (
-                max(0, int(output.audio_compressor.thresh))
-                if output.audio_compressor is not None
-                else 0
-            )
-            param_thresh = max(0, raw_val) if raw_val is not None else 0
-            return scale_deluge_q31_to_vst3_norm(
-                max(spec_thresh, param_thresh), "q31_positive"
-            )
-        if spec.apvts_id == "sidechain_duck":
-            if raw_val is not None and raw_val > _INT32_MIN:
-                return scale_deluge_q31_to_vst3_norm(raw_val, "q31_unipolar")
-            if output.sidechain is not None and output.sidechain.volume > 0:
-                return max(
-                    0.0,
-                    min(1.0, float(output.sidechain.volume) / 2147483647.0),
-                )
-            return 0.0
-        if raw_val is not None:
-            return scale_deluge_q31_to_vst3_norm(raw_val, spec.scaling)
-        return _FX_PRESET_DEFAULTS.get(spec.apvts_id, spec.default_norm)
+    if spec.apvts_id == "comp_thresh":
+        spec_thresh = max(0, int(audio_compressor.thresh)) if audio_compressor is not None else 0
+        param_thresh = max(0, raw_val) if raw_val is not None else 0
+        return scale_deluge_q31_to_vst3_norm(max(spec_thresh, param_thresh), "q31_positive")
+    if spec.apvts_id == "sidechain_duck":
+        if raw_val is not None and raw_val > _INT32_MIN:
+            return scale_deluge_q31_to_vst3_norm(raw_val, "q31_unipolar")
+        if sidechain is not None and sidechain.volume > 0:
+            return max(0.0, min(1.0, float(sidechain.volume) / 2147483647.0))
+        if cable_duck_norm > 0.0:
+            return max(0.0, min(1.0, float(cable_duck_norm)))
+        return 0.0
+    if raw_val is not None:
+        return scale_deluge_q31_to_vst3_norm(raw_val, spec.scaling)
+    return _FX_PRESET_DEFAULTS.get(spec.apvts_id, spec.default_norm)
 
+
+def resolve_vst3_param_baseline_norm(
+    plugin_kind: str,
+    spec: Vst3ParamSpec,
+    output: OutputTrack,
+) -> float:
+    """Compute exact `.vstpreset` baseline normalized `[0.0, 1.0]` value for `spec` on `output`."""
+    merged = merged_output_params(output)
+    if plugin_kind == "deluge-fx":
+        return _resolve_fx_baseline_norm(
+            spec,
+            merged,
+            output.audio_compressor,
+            output.sidechain,
+        )
+
+    raw_val: int | None = None
+    for alias in spec.deluge_aliases:
+        curve = merged.get(alias)
+        if curve is not None:
+            raw_val = int(curve.current_value)
+            break
     if raw_val is not None:
         return scale_deluge_q31_to_vst3_norm(raw_val, spec.scaling)
     return _SYNTH_INJECTED_DEFAULTS.get(spec.apvts_id, spec.default_norm)
+
+
+def resolve_drum_vst3_param_baseline_norm(
+    spec: Vst3ParamSpec,
+    drum: SampleDrum,
+) -> float:
+    """Compute exact `.vstpreset` baseline normalized `[0.0, 1.0]` value for `spec` on `drum`."""
+    return _resolve_fx_baseline_norm(
+        spec,
+        merged_drum_params(drum),
+        drum.audio_compressor,
+        drum.sidechain,
+        cable_duck_norm=drum_sidechain_duck_amount(drum),
+    )

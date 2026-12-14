@@ -436,12 +436,16 @@ def render_conversion_report(
         )
         lines.append("|---|---:|---:|---|---|---|---|---|")
         for kt in kit_tracks:
+            child_by_id = {c.track_id: c for c in kt.child_tracks}
             for d in kt.kit_drums:
                 if d.drum_type == "sample":
                     if d.sample_asset is not None and d.sample_asset.exists:
                         status_str = f"Resolved (`{d.sample_asset.deluge_path}`)"
                     else:
                         status_str = f"Missing (`{d.file_name or 'unknown'}`)"
+                    child_trk = child_by_id.get(f"{kt.track_id}_d{d.drum_index}")
+                    if child_trk is not None and child_trk.devices:
+                        status_str += f"; FX: {_format_device_list(child_trk.devices)}"
                 elif d.drum_type == "synth":
                     status_str = f"SynthDrum (notes child key {d.pad_note})"
                 elif d.drum_type == "midi":

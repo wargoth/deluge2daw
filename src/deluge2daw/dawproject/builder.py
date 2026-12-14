@@ -25,8 +25,6 @@ from deluge2daw.semantics.policy import (
 )
 from deluge2daw.semantics.samples import sanitize_archive_sample_path
 from deluge2daw.semantics.transform import (
-    deluge_pan_to_norm,
-    deluge_volume_to_linear,
     scale_deluge_param_value,
 )
 
@@ -1301,10 +1299,12 @@ def _build_track_element(
 
         # a. group-audio child tracks: one per SampleDrum
         if norm_kit_mode in ("both", "group-audio"):
+            child_by_id = {ct.track_id: ct for ct in track.child_tracks}
             for drum in track.kit_drums:
                 if drum.drum_type != "sample":
                     continue
                 drum_key = f"{track.track_id}_d{drum.drum_index}"
+                child_plan = child_by_id.get(drum_key)
                 drum_trk_id = ids.track_id(drum_key)
                 drum_ch_id = ids.channel_id(drum_key)
                 d_attrs: dict[str, str] = {
@@ -1334,6 +1334,7 @@ def _build_track_element(
                     is_muted=drum.muted,
                     pan_norm=drum.pan_norm,
                     volume_linear=drum.volume_linear,
+                    devices=child_plan.devices if child_plan is not None else (),
                 )
 
         # b. group-notes child track: unified MIDI clip where key = 36 + drumIndex
@@ -1407,90 +1408,6 @@ def _build_track_element(
     )
 
     return trk_el
-
-
-def _build_drum_diff_points_elements(
-    track: TrackPlan,
-    drum: KitDrumPlan,
-    drum_key: str,
-    inst_list: list[ArrangerClipPlan],
-    ids: IdAllocator,
-) -> list[ET.Element]:
-    """Build child-channel `<Points>` automation elements when non-active kit clips have differing row volume/pan."""
-    elements: list[ET.Element] = []
-    all_note_clips = [
-        c for c in (*track.session_clips, *track.arrangement_only_clips) if isinstance(c, NoteClipPlan)
-    ]
-
-    for pname in ("volume", "pan"):
-        has_diff = any(
-            pname in c.drum_param_diffs.get(drum.drum_index, {})
-            for c in all_note_clips
-        ) or any(
-            isinstance(inst.clip, NoteClipPlan)
-            and pname in inst.clip.drum_param_diffs.get(drum.drum_index, {})
-            for inst in inst_list
-        )
-        if not has_diff:
-            continue
-
-        unit = "linear" if pname == "volume" else "normalized"
-        param_id = ids.param_id(drum_key, pname, unit=unit)
-        pts_el = ET.Element(
-            "Points",
-            {
-                "timeUnit": "beats",
-                "unit": unit,
-            },
-        )
-        ET.SubElement(pts_el, "Target", {"parameter": param_id})
-
-        default_val = (
-            drum.volume_linear
-            if pname == "volume"
-            else max(0.0, min(1.0, (drum.pan_norm + 1.0) * 0.5))
-        )
-
-        def _scale_raw(raw_v: int) -> float:
-            if pname == "volume":
-                return deluge_volume_to_linear(raw_v)
-            return max(0.0, min(1.0, (deluge_pan_to_norm(raw_v) + 1.0) * 0.5))
-
-        emitted_any = False
-        for inst in inst_list:
-            if not isinstance(inst.clip, NoteClipPlan):
-                continue
-            d_diffs = inst.clip.drum_param_diffs.get(drum.drum_index, {})
-            val = _scale_raw(d_diffs[pname]) if pname in d_diffs else default_val
-            ET.SubElement(
-                pts_el,
-                "RealPoint",
-                {
-                    "time": fmt_float(inst.start_beats),
-                    "value": fmt_float(val),
-                    "interpolation": "hold",
-                },
-            )
-            emitted_any = True
-
-        if not emitted_any:
-            for c in all_note_clips:
-                d_diffs = c.drum_param_diffs.get(drum.drum_index, {})
-                if pname in d_diffs:
-                    ET.SubElement(
-                        pts_el,
-                        "RealPoint",
-                        {
-                            "time": "0",
-                            "value": fmt_float(_scale_raw(d_diffs[pname])),
-                            "interpolation": "hold",
-                        },
-                    )
-                    break
-
-        elements.append(pts_el)
-
-    return elements
 
 
 def _append_clip_slot_element(
@@ -1661,10 +1578,12 @@ def build_project_element(
                     kit_parent_lane_el.append(ke_el)
 
             if eff_kit_mode in ("both", "group-audio"):
+                child_by_id = {ct.track_id: ct for ct in trk.child_tracks}
                 for drum in trk.kit_drums:
                     if drum.drum_type != "sample":
                         continue
                     drum_key = f"{trk.track_id}_d{drum.drum_index}"
+                    child_plan = child_by_id.get(drum_key)
                     drum_ref = alloc.resolve_target("track", drum_key, expected_kind="track")
                     drum_lane_el = ET.SubElement(
                         arr_lanes_el,
@@ -1697,10 +1616,13 @@ def build_project_element(
                         if cont_el is not None:
                             drum_clips_el.append(cont_el)
 
-                    for diff_pts_el in _build_drum_diff_points_elements(
-                        trk, drum, drum_key, trk_insts, alloc
-                    ):
-                        drum_lane_el.append(diff_pts_el)
+                    if child_plan is not None and child_plan.envelopes:
+                        for env_pts_el in _build_clip_envelope_points_elements(
+                            child_plan.envelopes,
+                            ids=alloc,
+                            owner_key=drum_key,
+                        ):
+                            drum_lane_el.append(env_pts_el)
 
             if eff_kit_mode in ("both", "group-notes"):
                 notes_key = f"{trk.track_id}_midi"

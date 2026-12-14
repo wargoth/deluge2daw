@@ -126,6 +126,7 @@ def build_arrangement(
                     param_diffs=dict(base_plan.param_diffs),
                     drum_param_diffs=dict(base_plan.drum_param_diffs),
                     drum_audio_hits=drum_hits,
+                    drum_loop_length_beats=dict(base_plan.drum_loop_length_beats),
                 )
                 for n in inst_notices:
                     if n.code != "UNASSIGNED_DRUM_INDEX":
