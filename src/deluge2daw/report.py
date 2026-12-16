@@ -94,6 +94,32 @@ def _format_scale_summary(
     return f"{pitch_name} {inferred_scale} (rootNote={root_note}, modeNotes=[{intervals_str}])"
 
 
+def _format_ableton_structure(track: TrackPlan, kit_mode: str) -> str:
+    if track.track_type == "sound":
+        if any(
+            d.device_type == "vst3" and d.device_role == "instrument"
+            for d in track.devices
+        ):
+            return "MidiTrack (DelugeSynth VST3)"
+        return "MidiTrack (MIDI notes)"
+    if track.track_type == "kit":
+        audio_children = sum(1 for c in track.child_tracks if c.content_type == "audio")
+        notes_children = sum(1 for c in track.child_tracks if c.content_type == "notes")
+        return (
+            f"GroupTrack (kit_mode={kit_mode}: {audio_children} AudioTrack + "
+            f"{notes_children} MidiTrack children)"
+        )
+    if track.track_type == "audio":
+        return "AudioTrack"
+    if track.track_type == "midi":
+        ch_label = f"ch={track.midi_channel}" if track.midi_channel is not None else "ch=0"
+        return f"MidiTrack (MIDI {ch_label})"
+    if track.track_type == "cv":
+        ch_label = f"ch={track.cv_channel}" if track.cv_channel is not None else "ch=0"
+        return f"MidiTrack (muted, CV {ch_label})"
+    return f"Track[{track.content_type}]"
+
+
 def _format_dawproject_structure(track: TrackPlan, kit_mode: str) -> str:
     if track.track_type == "sound":
         if any(
@@ -291,9 +317,12 @@ def categorize_notice(notice: ConversionNotice) -> str:
         "DELUGE_VST_EMBEDDED_AUDIO",
         "DELUGE_VST_SAMPLE_STRETCH_APPROX",
         "DELUGE_FX_MAPPED",
+        "ALS_EDITION_LIMIT_EXCEEDED",
+        "ALS_ARPEGGIATOR_SKIPPED",
+        "ALS_RETURN_DEVICE_SKIPPED",
     ):
         return "Approximations & Instrument Mapping"
-    if code == "DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE":
+    if code in ("DELUGE_VST_EMBEDDED_AUDIO_TOO_LARGE", "ALS_KIT_SESSION_AUDIO_SKIPPED"):
         return "Missing Samples & Audio"
     if "SAMPLE" in code or "AUDIO" in code:
         return "Missing Samples & Audio"
@@ -331,10 +360,13 @@ def render_conversion_report(
     source_path: str | Path | None = None,
     output_path: str | Path | None = None,
     song: DelugeSong | None = None,
+    target_format: str = "dawproject",
 ) -> str:
     """Render a structured Markdown conversion report (`conversion-report.md`) for `plan`."""
+    is_als = (target_format or "dawproject").strip().lower() in ("als", "ableton")
+    target_label = "Ableton Live" if is_als else "DAWproject"
     lines: list[str] = []
-    lines.append(f"# Deluge to DAWproject Conversion Report: {plan.title}")
+    lines.append(f"# Deluge to {target_label} Conversion Report: {plan.title}")
     lines.append("")
 
     # ------------------------------------------------------------------
@@ -394,8 +426,13 @@ def render_conversion_report(
         f"- **Sample Assets**: {total_samples} total ({resolved_samples} resolved, {missing_samples} missing)"
     )
     lines.append("")
+    struct_col = (
+        "Ableton Live Track / Group Structure"
+        if is_als
+        else "DAWproject Track / Channel Structure"
+    )
     lines.append(
-        "| Track ID | Track Name | Deluge Output Type | DAWproject Track / Channel Structure | Devices Attached | Sends | Sample Assets (Resolved / Missing) |"
+        f"| Track ID | Track Name | Deluge Output Type | {struct_col} | Devices Attached | Sends | Sample Assets (Resolved / Missing) |"
     )
     lines.append("|---|---|---|---|---|---|---|")
     for trk in plan.tracks:
@@ -408,22 +445,29 @@ def render_conversion_report(
         if trk.preset_name:
             folder_prefix = f"{trk.preset_folder}/" if trk.preset_folder else ""
             preset_suffix = f" (`{folder_prefix}{trk.preset_name}`)"
+        struct_desc = (
+            _format_ableton_structure(trk, plan.kit_mode)
+            if is_als
+            else _format_dawproject_structure(trk, plan.kit_mode)
+        )
         lines.append(
             f"| `{_md_cell(trk.track_id)}` | {_md_cell(trk.name)}{preset_suffix} | "
-            f"`{_md_cell(trk.track_type)}` | {_md_cell(_format_dawproject_structure(trk, plan.kit_mode))} | "
+            f"`{_md_cell(trk.track_type)}` | {_md_cell(struct_desc)} | "
             f"{_md_cell(_format_track_devices(trk))} | {_md_cell(_format_track_sends(trk))} | "
             f"{_md_cell(sample_cell)} |"
         )
     for ret_trk in plan.return_tracks:
+        ret_struct = "ReturnTrack" if is_als else "Track[contentType=audio] / Channel[role=effect]"
         lines.append(
             f"| `{_md_cell(ret_trk.track_id)}` | {_md_cell(ret_trk.name)} | "
-            f"`effect` | Track[contentType=audio] / Channel[role=effect] | "
+            f"`effect` | {ret_struct} | "
             f"{_md_cell(_format_track_devices(ret_trk))} | None | N/A (return bus) |"
         )
     if plan.devices:
         master_devs = _format_device_list(plan.devices)
+        master_struct = "MainTrack / MasterTrack" if is_als else "Track / Channel[role=master]"
         lines.append(
-            f"| `master` | Master | `master` | Track / Channel[role=master] | {_md_cell(master_devs)} | None | N/A |"
+            f"| `master` | Master | `master` | {master_struct} | {_md_cell(master_devs)} | None | N/A |"
         )
     lines.append("")
 
@@ -576,7 +620,21 @@ def render_conversion_report(
     # ------------------------------------------------------------------
     lines.append("## 4. Synth / Sound Patch Reference")
     lines.append("")
-    if plan.synth_plugin == "deluge-vst":
+    if is_als:
+        if plan.synth_plugin == "deluge-vst":
+            lines.append(
+                "Ableton Live `.als` hosts `SoundOutput` tracks on `MidiTrack`s with `DelugeSynth` VST3 "
+                "instrument `PluginDevice` instances (embedding resolved wavetables and samples inside "
+                "`Vst3Preset/ProcessorState` `DVST` v2 hex bytes; `SynthDrum` rows remain on the Kit's "
+                "`MidiTrack` child). Patch parameters are summarized below for reference:"
+            )
+        else:
+            lines.append(
+                "Ableton Live `.als` hosts `SoundOutput` tracks on `MidiTrack`s (`synth_plugin=none`, "
+                "no VST3 instrument attached; `SynthDrum` rows remain on the Kit's `MidiTrack` child). "
+                "Patch parameters are summarized below for reference:"
+            )
+    elif plan.synth_plugin == "deluge-vst":
         lines.append(
             "DAWproject 1.0 has no built-in synthesizer or sampler instrument schema; "
             "`SoundOutput` tracks map to `DelugeSynth` VST3 instrument instances (`plugins/*.vstpreset`) "
@@ -753,6 +811,7 @@ def write_conversion_report(
     source_path: str | Path | None = None,
     output_path: str | Path | None = None,
     song: DelugeSong | None = None,
+    target_format: str = "dawproject",
 ) -> Path:
     """Render and write `conversion-report.md` to `report_path`."""
     out = Path(report_path)
@@ -762,6 +821,7 @@ def write_conversion_report(
         source_path=source_path,
         output_path=output_path,
         song=song,
+        target_format=target_format,
     )
     out.write_text(markdown, encoding="utf-8")
     return out

@@ -41,7 +41,41 @@ Verify these six host-behavior items when testing in Bitwig Studio:
 | **U-5** | Per-note MPE `<Points>` time base (§3.7) | Point `time` in beats relative to `0.0` at note start. | Open `09_synth.dawproject` in the Bitwig micro-pitch / expression editor and inspect note curves. | Offset point times by `note.start_beats` if a host expects clip-relative times. |
 | **U-6** | Bitwig audio under WSLg (§2.1) | Standard `.dawproject` archive. | Test project loading under WSLg (PulseAudio) or on native Linux / macOS. | Run audio playback verification on native Linux or macOS if WSLg audio crackles. |
 
-## 4. Optional External CLI Oracles
+## 4. Ableton Live 11/12 Manual Verification Checklist (`ALS-M1` .. `ALS-M3`)
+
+### 4.1 1-Minute Template `.als` Creation Guide
+`deluge2daw` never redistributes Ableton-authored `.als` files. To create a reusable template once on macOS or Windows:
+1. Open Ableton Live 11 or 12 with an empty default set (keep `1 MIDI` track, `1 Audio` track, and `Return A Reverb` + `Return B Delay`).
+2. *(Needed only for `--fx-plugin native`)* Drop `EQ Eight` and `Compressor` onto the Audio track.
+3. *(Needed only for `--synth-plugin deluge-vst` / `--fx-plugin deluge-fx`)* Drop `DelugeSynth` (VST3) onto the MIDI track (or any VST3 plugin if none is loaded yet).
+4. Save as e.g. `~/Documents/Ableton/deluge2daw_template.als`, or set `export DELUGE2DAW_ALS_TEMPLATE=/path/to/deluge2daw_template.als`.
+   - On macOS/Windows without `--als-template`, `deluge2daw` auto-discovers Live's built-in `DefaultLiveSet.als` for basic/`native` conversions that don't require extra VST3 snippets.
+
+### 4.2 Generating Test Live Projects
+```bash
+PYTHONPATH=src .venv/bin/python -m deluge2daw tests/fixtures/synthetic/08_kit_drumindex_and_choke.xml \
+  --format als --als-template /path/to/deluge2daw_template.als -o /tmp/als_checks/08_kit.als --sd-root tests/fixtures/sd_root --validate
+PYTHONPATH=src .venv/bin/python -m deluge2daw tests/fixtures/synthetic/09_synth_multi_clip_params_and_mpe.xml \
+  --format als --als-template /path/to/deluge2daw_template.als -o /tmp/als_checks/09_synth.als --sd-root tests/fixtures/sd_root --validate
+PYTHONPATH=src .venv/bin/python -m deluge2daw tests/fixtures/real/MODULATION_SONG.xml \
+  --format als --als-template /path/to/deluge2daw_template.als -o /tmp/als_checks/mod_native.als --synth-plugin none --fx-plugin native --sd-root tests/fixtures/sd_root --validate
+PYTHONPATH=src .venv/bin/python -m deluge2daw tests/fixtures/real/Test\ 2.XML \
+  --format als --als-template /path/to/deluge2daw_template.als -o /tmp/als_checks/test2.als --sd-root tests/fixtures/sd_root --validate
+PYTHONPATH=src .venv/bin/python -m deluge2daw tests/fixtures/real/SONG001.XML \
+  --format als --als-template /path/to/deluge2daw_template.als -o /tmp/als_checks/song001.als --sd-root tests/fixtures/sd_root --validate
+PYTHONPATH=src .venv/bin/python -m deluge2daw tests/fixtures/real/SONG009.XML \
+  --format als --als-template /path/to/deluge2daw_template.als -o /tmp/als_checks/song009.als --sd-root tests/fixtures/sd_root --validate
+```
+
+### 4.3 Ableton Live Milestone Gates (`ALS-M1` .. `ALS-M3`)
+
+| Gate | Fixture(s) & Mode | Check | Expected Result | Status |
+|---|---|---|---|---|
+| **ALS-M1** | `01_notedata_20hex.xml`, `07_iterance_and_row_lengths.xml`, `08_kit_drumindex_and_choke.xml` (`both`/`group-audio`/`group-notes`), `10_audio_clip_and_arranger.xml`, `Test 2.XML` (`--synth-plugin none --fx-plugin native`) | Tempo, time sig, `ScaleInformation`, Session scenes + Option K1 `kit_loops/*.wav`, Arrangement per-hit audio clips, choke truncation, `FIRST` preludes, warps, returns, locators | Live 11/12 opens each `<Song> Project/<Song>.als` cleanly; Session Kit cells loop with `FIRST` prelude and choke-accurate PCM; Arrangement hits play cleanly without `Backup/` or `.asd` loss on re-export. | Automated invariant + 20-fixture round-trip verified; ready for manual Live 11/12 UI check |
+| **ALS-M2** | `09_synth_multi_clip_params_and_mpe.xml`, `MODULATION_SONG.xml` (`--synth-plugin none --fx-plugin native`) | Track `AutomationEnvelope`s (volume/pan/sends), `MidiClip` `ClipEnvelope`s (CC1, PitchBend, ChannelPressure), MPE `PerNoteEventStore` (Pitch/Slide/Pressure), step vs linear transitions | Mixer/send automation lanes, clip CC1/PB/pressure curves, and per-note MPE curves render and play back in Live 12 without static-override clip pollution. | Automated invariant + round-trip verified; ready for manual Live 12 UI check |
+| **ALS-M3** | `08_kit_drumindex_and_choke.xml` (`both`), `09_synth_multi_clip_params_and_mpe.xml`, `MODULATION_SONG.xml`, `Test 2.XML`, `SONG001.XML`, `SONG009.XML` | `DelugeSynth` & `DelugeFX` VST3 (`Uid` int32, `DVST` v2 `ProcessorState`, `MpeEnabled`, `ParameterList` + track/clip automation, per-drum `DelugeFX` on `SONG009.XML` Kit 0, Master `DelugeFX` on `MainTrack`); native `Eq8` (`Mode=6`/`1`), `Compressor2` (ms/linear), `_effective_track_devices`, Return `Reverb`/`Delay` | With `DelugeSynth.vst3` & `DelugeFX.vst3` installed, Live 12 loads all synth/FX/drum/master VST3 devices with embedded wavetables/samples, MPE routing, and automated parameters (`LPF Frequency`, `Sound Volume`, `Reverb Send`); native mode loads `Eq8`/`Compressor2`/`Reverb`/`Delay`. | Automated invariant + VST3/native round-trip verified; ready for manual Live 12 UI check |
+
+## 5. Optional External CLI Oracles
 
 `tests/test_ws6_cli_and_report_m4.py` runs these checks automatically when the tools are installed:
 

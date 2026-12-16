@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
 from deluge2daw import __version__
+from deluge2daw.ableton import (
+    LIVE_EDITION_LIMITS,
+    AlsTemplateLibrary,
+    TemplateError,
+    discover_live_template,
+    validate_als_file,
+    write_als_project,
+)
 from deluge2daw.dawproject.package import write_dawproject
 from deluge2daw.dawproject.validate import validate_dawproject_zip
 from deluge2daw.deluge.parse import parse_song_file
@@ -41,7 +50,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     """Construct the `ArgumentParser` for `deluge2daw`."""
     parser = argparse.ArgumentParser(
         prog="deluge2daw",
-        description="Convert a Synthstrom Deluge song XML (SONG.XML) to DAWproject (.dawproject).",
+        description=(
+            "Convert a Synthstrom Deluge song XML (SONG.XML) to DAWproject (.dawproject) "
+            "or Ableton Live (.als)."
+        ),
     )
     parser.add_argument(
         "song_xml",
@@ -53,16 +65,36 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--out",
         "--output",
         dest="output",
-        metavar="OUT.dawproject",
+        metavar="OUT",
         default=None,
-        help="Output .dawproject path (default: <SONG_STEM>.dawproject next to SONG.XML).",
+        help=(
+            "Output path (default: <SONG_STEM>.dawproject next to SONG.XML for dawproject, "
+            "or <SONG_STEM> Project/<SONG_STEM>.als for als)."
+        ),
     )
     parser.add_argument(
         "--format",
         dest="format",
         default="dawproject",
-        metavar="{dawproject}",
-        help="Output project format (default: dawproject; the Ableton '.als' backend is planned next).",
+        metavar="{dawproject,als}",
+        help="Output project format: 'dawproject' (default) or 'als' (alias 'ableton').",
+    )
+    parser.add_argument(
+        "--als-template",
+        dest="als_template",
+        metavar="PATH",
+        default=None,
+        help=(
+            "Path to a clean Ableton Live .als template (or set DELUGE2DAW_ALS_TEMPLATE; "
+            "auto-discovered from local Live install on macOS/Windows)."
+        ),
+    )
+    parser.add_argument(
+        "--live-edition",
+        dest="live_edition",
+        choices=tuple(LIVE_EDITION_LIMITS.keys()),
+        default="suite",
+        help="Target Ableton Live edition for track/scene limit warnings (default: suite).",
     )
     parser.add_argument(
         "--sd-root",
@@ -88,7 +120,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default="deluge-vst",
         help=(
             "Synth instrument mapping mode: 'deluge-vst' embeds DelugeSynth VST3 presets "
-            "(default), or 'none' for silent notes tracks with DAWproject EQ/Comp/sends."
+            "(default), or 'none' for silent notes tracks with EQ/Comp/sends."
         ),
     )
     parser.add_argument(
@@ -99,7 +131,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help=(
             "GlobalEffectable FX mapping mode: 'deluge-fx' embeds DelugeFX VST3 presets "
             "for non-neutral Audio/Kit/Master/silent-Synth tracks (default), or 'native' "
-            "for DAWproject Equalizer/Compressor/return sends."
+            "for native Equalizer/Compressor/return sends."
         ),
     )
     parser.add_argument(
@@ -139,13 +171,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--no-bundle-audio",
         dest="bundle_audio",
         action="store_false",
-        help='Emit external="true" sample references instead of bundling WAV files inside the ZIP.',
+        help=(
+            "Emit external sample references instead of bundling WAV files inside the "
+            ".dawproject ZIP or Samples/Imported/ folder."
+        ),
     )
     bundle_group.add_argument(
         "--bundle-audio",
         dest="bundle_audio",
         action="store_true",
-        help="Bundle resolved audio samples as WAV files inside the .dawproject ZIP (default).",
+        help=(
+            "Bundle resolved audio samples as WAV files inside the .dawproject ZIP or "
+            "Ableton Samples/Imported/ folder (default)."
+        ),
     )
     parser.set_defaults(bundle_audio=True)
 
@@ -171,7 +209,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=False,
         help=(
             "Exit non-zero if any error or warning notice is emitted, "
-            "or if XSD validation fails when --validate is passed."
+            "or if validation fails when --validate is passed."
         ),
     )
     parser.add_argument(
@@ -179,7 +217,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="validate",
         action="store_true",
         default=False,
-        help="Validate generated .dawproject archive against vendored Project.xsd and MetaData.xsd.",
+        help=(
+            "Validate generated .dawproject archive (Project.xsd/MetaData.xsd) "
+            "or .als XML structural invariants."
+        ),
     )
     parser.add_argument(
         "--version",
@@ -200,17 +241,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1 if exc.code else 0
 
     fmt = (args.format or "dawproject").strip().lower()
-    if fmt in ("als", "ableton"):
+    if fmt == "ableton":
+        fmt = "als"
+    if fmt not in ("dawproject", "als"):
         print(
-            "Error: Output format 'als' is not yet available; the Ableton Live (.als) backend "
-            "is planned next. Please use '--format dawproject'.",
-            file=sys.stderr,
-        )
-        return 2
-    if fmt != "dawproject":
-        print(
-            f"Error: Unsupported output format {args.format!r}. Supported format: 'dawproject' "
-            "(the 'als' backend is planned next).",
+            f"Error: Unsupported output format {args.format!r}. Supported formats: "
+            "'dawproject', 'als' (alias 'ableton').",
             file=sys.stderr,
         )
         return 2
@@ -227,11 +263,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Error: Input Deluge XML file not found: {song_path}", file=sys.stderr)
         return 1
 
-    out_path = (
-        Path(args.output)
-        if args.output is not None
-        else song_path.with_suffix(".dawproject")
-    )
+    als_template: AlsTemplateLibrary | None = None
+    if fmt == "als":
+        if args.als_template is not None:
+            tpl_path = Path(args.als_template)
+        else:
+            install = discover_live_template()
+            tpl_path = install.template_path if install is not None else None
+        if tpl_path is None:
+            print(
+                "Error: No Ableton Live (.als) template found. Pass --als-template PATH or set "
+                "DELUGE2DAW_ALS_TEMPLATE to an empty Live 11/12 .als set (e.g. DefaultLiveSet.als).",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            als_template = AlsTemplateLibrary.from_als_path(tpl_path)
+        except TemplateError as exc:
+            print(f"Error: Invalid Ableton template {tpl_path}: {exc}", file=sys.stderr)
+            return 2
+
     sd_root = (
         Path(args.sd_root)
         if args.sd_root is not None
@@ -266,14 +317,37 @@ def main(argv: Sequence[str] | None = None) -> int:
             fx_plugin=args.fx_plugin,
             bundle_audio=bool(args.bundle_audio),
         )
-        write_dawproject(
-            plan,
-            out_path,
-            kit_mode=args.kit_mode,
-            bundle_audio=bool(args.bundle_audio),
-        )
+        if fmt == "als":
+            assert als_template is not None
+            out_path, als_notices = write_als_project(
+                plan,
+                args.output,
+                als_template,
+                song_path=song_path,
+                kit_mode=args.kit_mode,
+                bundle_audio=bool(args.bundle_audio),
+                live_edition=args.live_edition,
+            )
+            if als_notices:
+                plan = replace(plan, notices=(*plan.notices, *als_notices))
+        else:
+            out_path = (
+                Path(args.output)
+                if args.output is not None
+                else song_path.with_suffix(".dawproject")
+            )
+            write_dawproject(
+                plan,
+                out_path,
+                kit_mode=args.kit_mode,
+                bundle_audio=bool(args.bundle_audio),
+            )
+    except TemplateError as exc:
+        print(f"Error: Ableton template is incompatible with {song_path}: {exc}", file=sys.stderr)
+        return 2
     except Exception as exc:
-        print(f"Error: Failed to build DAWproject archive {out_path}: {exc}", file=sys.stderr)
+        target_desc = "Ableton Live project" if fmt == "als" else "DAWproject archive"
+        print(f"Error: Failed to build {target_desc}: {exc}", file=sys.stderr)
         return 1
 
     if not args.no_report:
@@ -289,6 +363,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source_path=song_path,
                 output_path=out_path,
                 song=song,
+                target_format=fmt,
             )
         except OSError as exc:
             print(f"Error: Failed to write conversion report {rep_path}: {exc}", file=sys.stderr)
@@ -296,16 +371,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     validation_failed = False
     if args.validate:
-        try:
-            validate_dawproject_zip(out_path)
-        except ImportError as exc:
-            msg = f"Warning: xmlschema is not available for --validate ({exc})."
-            print(msg, file=sys.stderr)
-            if args.strict:
+        if fmt == "als":
+            try:
+                validate_als_file(out_path)
+            except Exception as exc:
+                print(f"Error: ALS validation failed for {out_path}: {exc}", file=sys.stderr)
                 validation_failed = True
-        except Exception as exc:
-            print(f"Error: XSD validation failed for {out_path}: {exc}", file=sys.stderr)
-            validation_failed = True
+        else:
+            try:
+                validate_dawproject_zip(out_path)
+            except ImportError as exc:
+                msg = f"Warning: xmlschema is not available for --validate ({exc})."
+                print(msg, file=sys.stderr)
+                if args.strict:
+                    validation_failed = True
+            except Exception as exc:
+                print(f"Error: XSD validation failed for {out_path}: {exc}", file=sys.stderr)
+                validation_failed = True
 
     if validation_failed:
         return 1
@@ -327,13 +409,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def main_ableton(argv: Sequence[str] | None = None) -> int:
-    """Placeholder entry point for `deluge2ableton`."""
-    print(
-        "Error: The Ableton Live (.als) backend is planned next and not yet implemented. "
-        "Use 'deluge2daw' (--format dawproject) to generate a DAWproject archive.",
-        file=sys.stderr,
-    )
-    return 2
+    """Entry point for `deluge2ableton` (equivalent to `deluge2daw --format als`)."""
+    args_list = list(argv) if argv is not None else sys.argv[1:]
+    return main(["--format", "als", *args_list])
 
 
 __all__ = [

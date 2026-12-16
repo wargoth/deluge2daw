@@ -98,9 +98,11 @@ def _try_load_with_dawproject_py(zip_path: Path, expected_title: str, expected_b
 
 
 def test_ws61_cli_format_flag_and_als_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify --format dawproject succeeds and --format als returns a clear error noting .als is planned next."""
+    """Verify --format dawproject succeeds, missing ALS template exits 2, and --format als / main_ableton succeed with template."""
+    from tests.helpers.faux_live import write_faux_live_als
+
     xml_path = SYNTHETIC_DIR / "01_notedata_20hex.xml"
     out_zip = tmp_path / "out.dawproject"
 
@@ -108,16 +110,46 @@ def test_ws61_cli_format_flag_and_als_error(
     assert rc_ok == 0
     assert out_zip.is_file()
 
-    rc_als = main([str(xml_path), "-o", str(tmp_path / "out.als"), "--format", "als"])
+    # Without --als-template / DELUGE2DAW_ALS_TEMPLATE (and with discovery returning None), exit code is 2
+    monkeypatch.delenv("DELUGE2DAW_ALS_TEMPLATE", raising=False)
+    monkeypatch.setattr("deluge2daw.cli.discover_live_template", lambda: None)
+    rc_als_missing = main([str(xml_path), "-o", str(tmp_path / "out.als"), "--format", "als"])
     captured = capsys.readouterr()
-    assert rc_als != 0
-    assert "als" in captured.err.lower()
-    assert "planned next" in captured.err.lower()
+    assert rc_als_missing == 2
+    assert "template" in captured.err.lower()
 
-    rc_ableton_ep = main_ableton([str(xml_path)])
-    captured_ep = capsys.readouterr()
-    assert rc_ableton_ep != 0
-    assert "planned next" in captured_ep.err.lower()
+    # With a valid --als-template, both --format als and main_ableton succeed and validate
+    tpl_path = write_faux_live_als(tmp_path / "tpl.als", live_version=12)
+    rc_als = main(
+        [
+            str(xml_path),
+            "-o",
+            str(tmp_path / "out.als"),
+            "--format",
+            "als",
+            "--als-template",
+            str(tpl_path),
+            "--validate",
+        ]
+    )
+    assert rc_als == 0
+    expected_als = tmp_path / "out Project" / "out.als"
+    assert expected_als.is_file()
+    assert default_report_path(expected_als).is_file()
+
+    out_ep_dir = tmp_path / "ep_out Project"
+    rc_ableton_ep = main_ableton(
+        [
+            str(xml_path),
+            "-o",
+            str(out_ep_dir),
+            "--als-template",
+            str(tpl_path),
+            "--validate",
+        ]
+    )
+    assert rc_ableton_ep == 0
+    assert (out_ep_dir / "ep_out.als").is_file()
 
 
 def test_ws61_sd_root_auto_detection(tmp_path: Path) -> None:
